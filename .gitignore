@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+backend/.venv/
+.pytest_cache/
+
+# Data: uploaded scripts, database, renders. Never commit student data.
+backend/data/
+*.db
+*.db-wal
+*.db-shm
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Local configuration and secrets
+.env
+.env.*
+.claude/settings.local.json
+
+# Local tooling and build caches
+.claude/
+*.tsbuildinfo
+
+# Real answer sheets are never committed (the demo sheet stays local)
+backend/app/demo/files/*.pdf
