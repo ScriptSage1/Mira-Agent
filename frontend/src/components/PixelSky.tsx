@@ -8,10 +8,11 @@ import { useEffect, useRef } from "react";
  * on resize. Buildings come from a fixed seed, so resizing extends the skyline instead of reshuffling it.
  */
 
-const SKY = ["#039c9b", "#05a3a1", "#09aaa6", "#0fb1ac", "#17b8b1", "#1fbdb5"];
-const BACK = { body: "#0a9893", win: "#0fa5a0" };
-const FRONT = { body: "#058b88", win: "#0a9b97", lit: "#f7c9ae" };
-const CLOUD = { hi: "#e4f8ef", mid: "#a9e9dd", lo: "#62d3c8" };
+// Same palette as the README banner: turquoise sky lightening to the horizon, cream clouds, plum skyline.
+const SKY = ["#0b6f74", "#0e8a8c", "#13a3a2", "#1fbdb5", "#56cdc1", "#93dfd2"];
+const BACK = { body: "#5a2450", win: "#66305c" };
+const FRONT = { body: "#3a1233", win: "#461c3f", lit: "#ffb38a" };
+const CLOUD = { hi: "#ffffff", mid: "#fbf6f1", lo: "#cfeee8" };
 
 // Clouds as fractions of the window, so they keep their places but not their pixel size.
 const CLOUDS = [
