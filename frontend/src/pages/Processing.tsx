@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { get, patch, post } from "../api";
-import { ErrorBanner, Modal, fmtDate, useAction, useLoad, usePoll } from "../components/ui";
+import { Btn, Choice, ErrorBanner, Modal, Tag, fmtDate, useAction, useLoad, usePoll } from "../components/ui";
 import type { Job } from "../types";
 import type { ExamTabProps } from "./ExamPage";
 
@@ -23,45 +23,49 @@ export default function Processing({ exam, reload }: ExamTabProps) {
   return (
     <div className="stack">
       <ErrorBanner error={error || jobs.error} />
-      <div className="card row wrap">
-        <span><b>{s.jobs_running}</b> running</span>
-        <span><b>{s.jobs_queued}</b> queued</span>
-        <span style={{ color: s.jobs_failed ? "#c2372b" : undefined }}><b>{s.jobs_failed}</b> failed</span>
-        <span className="muted small">Failed stages are retried automatically with increasing delays; a stage that keeps failing stops and is listed here. Nothing is marked as evaluated unless it succeeded.</span>
-        <div className="spacer" />
-        <button disabled={busy || !s.jobs_failed} onClick={() => run(async () => { await post(`/exams/${exam.id}/jobs/retry-failed`); await refresh(); })}>Retry all failed</button>
-        <button disabled={busy} onClick={() => run(async () => { await patch(`/exams/${exam.id}/processing`, { paused: !exam.processing_paused }); await refresh(); })}>
-          {exam.processing_paused ? "Resume processing" : "Pause processing"}
-        </button>
+      <div className="card flush">
+        <div className="summary" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr)) minmax(0, 2fr)" }}>
+          <div><span className="v">{s.jobs_running}</span><span className="l">Running</span></div>
+          <div><span className="v">{s.jobs_queued}</span><span className="l">Queued</span></div>
+          <div><span className={`v ${s.jobs_failed ? "alert" : ""}`}>{s.jobs_failed}</span><span className="l">Failed</span></div>
+          <div className="stack tight" style={{ justifyContent: "center" }}>
+            <p className="meta">Failed stages are retried automatically with growing delays. A stage that keeps failing stops and is listed here. Nothing is marked as evaluated unless it succeeded.</p>
+            <div className="row tight">
+              <Btn size="sm" disabled={busy || !s.jobs_failed} onClick={() => run(async () => { await post(`/exams/${exam.id}/jobs/retry-failed`); await refresh(); })}>Retry all failed</Btn>
+              <Btn size="sm" disabled={busy} onClick={() => run(async () => { await patch(`/exams/${exam.id}/processing`, { paused: !exam.processing_paused }); await refresh(); })}>
+                {exam.processing_paused ? "Resume processing" : "Pause processing"}
+              </Btn>
+            </div>
+          </div>
+        </div>
       </div>
-      <div className="card">
-        <div className="section-title">
+      <div className="card flush">
+        <div className="card-head">
           <h2>Jobs</h2>
-          <select value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">All</option>
-            <option value="queued,running">Queued / running</option>
-            <option value="failed">Failed</option>
-            <option value="succeeded">Succeeded</option>
-          </select>
+          <Choice label="Show jobs" hideLabel size="sm" width={200} value={status} onChange={setStatus}
+            options={[{ value: "", label: "All jobs" }, { value: "queued,running", label: "Queued or running" }, { value: "failed", label: "Failed" }, { value: "succeeded", label: "Succeeded" }]} />
           <div className="spacer" />
-          <button className="small" onClick={() => jobs.reload()}>Refresh</button>
+          <Btn size="sm" variant="ghost" onClick={() => jobs.reload()}>Refresh</Btn>
         </div>
         <table className="data">
-          <thead><tr><th>Script</th><th>Stage</th><th>Status</th><th>Attempts</th><th>Created</th><th>Last error</th><th /></tr></thead>
+          <thead><tr><th>Script</th><th>Stage</th><th>Status</th><th className="right">Attempts</th><th>Created</th><th>Last error</th><th /></tr></thead>
           <tbody>
             {jobs.data?.map((j) => (
               <tr key={j.id}>
                 <td className="mono">{j.anon_code}</td>
                 <td>{STAGES[j.stage] ?? j.stage}</td>
-                <td><span className={`badge ${j.status === "failed" ? "red" : j.status === "succeeded" ? "green" : j.status === "cancelled" ? "gray" : "blue"}`}>{j.status}</span>
-                  {j.status === "queued" && j.attempts > 0 && j.run_after ? <div className="small muted">retry at {new Date(j.run_after).toLocaleTimeString()}</div> : null}
+                <td>
+                  <Tag label={j.status.charAt(0).toUpperCase() + j.status.slice(1)} tone={j.status === "failed" ? "error" : j.status === "succeeded" ? "success" : "neutral"} />
+                  {j.status === "queued" && j.attempts > 0 && j.run_after ? <span className="cell-sub">Retry at {new Date(j.run_after).toLocaleTimeString()}</span> : null}
                 </td>
-                <td className="num">{j.attempts}/{j.max_attempts}</td>
+                <td className="right num">{j.attempts} of {j.max_attempts}</td>
                 <td className="small nowrap">{fmtDate(j.created_at)}</td>
-                <td className="small error-text" style={{ maxWidth: 340 }}>{j.last_error}</td>
-                <td className="right nowrap">
-                  <button className="small ghost" onClick={() => run(async () => setLogs({ job: j, rows: await get(`/jobs/${j.id}/logs`) }))}>Log</button>
-                  {j.status === "failed" ? <button className="small" disabled={busy} onClick={() => run(async () => { await post(`/jobs/${j.id}/retry`); await refresh(); })}>Retry</button> : null}
+                <td className="error-text" style={{ maxWidth: 340 }}>{j.last_error}</td>
+                <td className="right">
+                  <span className="actions">
+                    <Btn size="sm" variant="ghost" onClick={() => run(async () => setLogs({ job: j, rows: await get(`/jobs/${j.id}/logs`) }))}>Log</Btn>
+                    {j.status === "failed" ? <Btn size="sm" disabled={busy} onClick={() => run(async () => { await post(`/jobs/${j.id}/retry`); await refresh(); })}>Retry</Btn> : null}
+                  </span>
                 </td>
               </tr>
             ))}
@@ -70,13 +74,17 @@ export default function Processing({ exam, reload }: ExamTabProps) {
         {jobs.data && jobs.data.length === 0 ? <div className="empty">No jobs.</div> : null}
       </div>
       {logs ? (
-        <Modal title={`${STAGES[logs.job.stage] ?? logs.job.stage} · ${logs.job.anon_code}`} onClose={() => setLogs(null)}>
-          {logs.rows.map((r, i) => (
-            <div key={i} className="small" style={{ padding: "3px 0", borderBottom: "1px solid var(--line)" }}>
-              <span className="faint">{new Date(r.at).toLocaleTimeString()}</span>{" "}
-              <span className={r.level === "error" ? "error-text" : r.level === "warning" ? "warn-text" : ""}>{r.message}</span>
-            </div>
-          ))}
+        <Modal title={`${STAGES[logs.job.stage] ?? logs.job.stage}, ${logs.job.anon_code}`} onClose={() => setLogs(null)}>
+          <table className="data">
+            <tbody>
+              {logs.rows.map((r, i) => (
+                <tr key={i}>
+                  <td className="small muted nowrap num top">{new Date(r.at).toLocaleTimeString()}</td>
+                  <td className={r.level === "error" ? "error-text" : r.level === "warning" ? "warn-text" : "small"}>{r.message}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </Modal>
       ) : null}
     </div>

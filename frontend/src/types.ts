@@ -68,6 +68,7 @@ export interface Question {
   max_marks: number;
   question_type: string;
   instructions: string;
+  choice_group: string | null;
   criteria: Criterion[];
   penalties: Penalty[];
 }
@@ -78,6 +79,8 @@ export interface Validation {
   exam_warnings: string[];
   questions: Record<string, { errors: string[]; warnings: string[] }>;
   questions_total: number;
+  paper_total: number;
+  rules: string;
 }
 
 export interface ExamSummary {
@@ -91,6 +94,8 @@ export interface ExamSummary {
   instructions: string;
   mark_step: number;
   has_question_paper: boolean;
+  has_marking_scheme: boolean;
+  answer_count: number | null;
   processing_paused: boolean;
   retention_days: number;
   published_at: string | null;
@@ -261,7 +266,7 @@ export interface QuestionEval {
 
 export interface EvaluationDetail {
   submission: Submission;
-  exam: { id: string; name: string; mark_step: number };
+  exam: { id: string; name: string; mark_step: number; max_marks: number; rules: string | null };
   questions: QuestionEval[];
   leaf_questions: { id: string; number: string; max_marks: number }[];
   prev_id: string | null;
@@ -324,8 +329,10 @@ export interface StudentResult {
   exam: { name: string; subject: string; course: string; semester: string; date: string | null };
   total: number;
   max_total: number;
+  rules?: string;
   questions: {
     number: string;
+    counted?: boolean;
     text: string;
     max_marks: number;
     score: number;

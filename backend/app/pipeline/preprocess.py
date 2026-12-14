@@ -359,24 +359,60 @@ def _process_image_page(page: fitz.Page, draft: PageDraft, provider: ModelProvid
             return
         ocr = _ocr_with_model(provider, pno, img, regions)
     by_num = {r.region_number: r for r in ocr.regions}
-    illegible = 0
+    illegible = unreadable = 0
     for i, reg in enumerate(regions, start=1):
         o = by_num[i]
         if o.kind == "blank":
             continue
         legible = o.legible != "no"
         illegible += 0 if o.legible == "yes" else 1
+        unreadable += 1 if o.legible == "no" and o.kind != "figure" else 0
         kind = {"crossed_out": "crossed_out"}.get(o.kind, o.kind)
         draft.segments.append(SegmentDraft(draft.index, kind, o.transcription.strip(),
                                            pixel_box_to_norm(reg.x0, reg.y0, reg.x1, reg.y1, img.width, img.height),
                                            "ocr_model", legible=legible))
     draft.text_source = "ocr_model"
     draft.quality["illegible_regions"] = illegible
-    if regions and illegible / len(regions) > 0.3:
+    # Handwriting that is only partly clear is normal and is handled per answer ("parts of this answer could
+    # not be read"); the page is flagged only when writing on it could not be read at all.
+    if unreadable:
         flags.append(Flag("poor_legibility", "warning",
-                          f"{illegible} of {len(regions)} regions on page {pno} are hard to read.", pno))
+                          f"Some writing on page {pno} could not be read. Check the marks for answers on this page.",
+                          pno))
     if ocr.page_notes.strip():
         draft.quality["reader_notes"] = ocr.page_notes.strip()[:500]
+
+
+def split_at_question_labels(segments: list[SegmentDraft]) -> list[SegmentDraft]:
+    """Split a text block where a new answer starts inside it ("…the end of 5(b).\\n4. a) Cost, …").
+
+    A reader sometimes returns several answers as one block; answers are mapped block by block, so a block
+    holding the end of one answer and the start of the next would be given wholly to one of them. Splits happen
+    only at lines that start with a part label ("4. a)", "b)"), a prefixed label ("Q4", "Ans 4") or a number
+    standing alone on its line; numbered points inside an answer ("3) Temporal …") are left alone. The pieces
+    keep the block's box: where the label sits inside it is not known, so no narrower location is claimed."""
+    from .identify import detect_label  # identify imports this module
+
+    out: list[SegmentDraft] = []
+    for s in segments:
+        lines = (s.text or "").split("\n")
+        if s.kind != "text" or len(lines) < 2:
+            out.append(s)
+            continue
+        cuts = [0]
+        for i, line in enumerate(lines[1:], start=1):
+            lb = detect_label(line, s.box)
+            if lb and (lb.strong or lb.sub or re.fullmatch(r"\s*\d{1,2}\s*[\.\):]?\s*", line)):
+                if "\n".join(lines[cuts[-1]:i]).strip():
+                    cuts.append(i)
+        if len(cuts) == 1:
+            out.append(s)
+            continue
+        for a, b in zip(cuts, cuts[1:] + [len(lines)]):
+            piece = "\n".join(lines[a:b]).strip()
+            if piece:
+                out.append(SegmentDraft(s.page_index, s.kind, piece, s.box, s.source, legible=s.legible))
+    return out
 
 
 # ---------------------------------------------------------------- orchestration
@@ -432,6 +468,9 @@ def analyse_document(data: bytes, provider: ModelProvider) -> tuple[list[PageDra
         for s in d.segments:
             if s.text and len(s.text) < 90 and IDENTITY_RE.search(s.text) and s.box.y < 0.3:
                 s.kind = "header"
+
+    for d in drafts:
+        d.segments = split_at_question_labels(d.segments)
 
     content_segments = [s for d in drafts for s in d.segments if s.kind != "header" and (s.text or s.kind == "figure")]
     if not content_segments and not any(f.severity == "blocking" for f in flags):

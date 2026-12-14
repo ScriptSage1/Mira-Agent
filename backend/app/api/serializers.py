@@ -31,6 +31,7 @@ def exam_out(e: Exam) -> dict[str, Any]:
         "exam_date": e.exam_date.isoformat() if e.exam_date else None, "max_marks": e.max_marks,
         "instructions": e.instructions, "mark_step": e.mark_step,
         "has_question_paper": e.question_paper_file_id is not None, "processing_paused": e.processing_paused,
+        "has_marking_scheme": e.marking_scheme_file_id is not None, "answer_count": e.answer_count,
         "retention_days": e.retention_days, "published_at": e.published_at.isoformat() if e.published_at else None,
         "created_at": e.created_at.isoformat(), "updated_at": e.updated_at.isoformat() if e.updated_at else None,
     }
@@ -40,6 +41,7 @@ def question_out(q: Question) -> dict[str, Any]:
     return {
         "id": q.id, "parent_id": q.parent_id, "number": q.number, "order_index": q.order_index, "text": q.text,
         "max_marks": q.max_marks, "question_type": q.question_type, "instructions": q.instructions,
+        "choice_group": q.choice_group,
         "criteria": [{
             "id": c.id, "key": c.key, "title": c.title, "description": c.description, "max_marks": c.max_marks,
             "full_credit": c.full_credit, "partial_rules": c.partial_rules or [], "alternatives": c.alternatives,

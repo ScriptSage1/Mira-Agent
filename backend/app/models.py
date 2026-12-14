@@ -148,6 +148,10 @@ class Exam(Base):
     mark_step: Mapped[float] = mapped_column(Float, default=0.5)
     question_paper_file_id: Mapped[Optional[str]] = mapped_column(ForeignKey("stored_files.id"), nullable=True)
     question_paper_text: Mapped[str] = mapped_column(Text, default="")
+    # The teacher's marking scheme ("rule sheet"), read into draft rubrics on request.
+    marking_scheme_file_id: Mapped[Optional[str]] = mapped_column(ForeignKey("stored_files.id"), nullable=True)
+    # "Answer any N questions": only the student's best N main questions count. None = all count.
+    answer_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     processing_paused: Mapped[bool] = mapped_column(Boolean, default=False)
     retention_days: Mapped[int] = mapped_column(Integer, default=365)
     published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -179,6 +183,8 @@ class Question(Base):
     max_marks: Mapped[float] = mapped_column(Float, default=0)
     question_type: Mapped[str] = mapped_column(String(32), default="descriptive")
     instructions: Mapped[str] = mapped_column(Text, default="")
+    # Main questions with the same label are alternatives ("1 OR 2"): only the better one counts.
+    choice_group: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     # Hash of everything the evaluation depends on; changes mark evaluations stale.
     rubric_hash: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

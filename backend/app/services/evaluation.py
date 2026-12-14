@@ -27,9 +27,10 @@ from ..models import (
     Submission,
 )
 from ..pipeline.coords import NormBox, open_working_copy, union
-from ..pipeline.identify import normalize_qnum
+from ..pipeline.identify import normalize_qnum, written_letters
 from ..pipeline.render import crop_region_png
 from ..storage import read_bytes
+from . import choice
 from . import rubric as rubric_svc
 from .scoring import recompute_totals
 
@@ -93,8 +94,11 @@ def evaluate_submission(db: Session, sub: Submission, provider: ModelProvider, r
                  for s in segs if s.kind != "header"}
     assignments = {a.question_id: a for a in db.scalars(
         select(QuestionAssignment).where(QuestionAssignment.submission_id == sub.id))}
-    unassigned_text = sum(len(s.text) for s in segs if s.kind not in ("header", "crossed_out")
-                          and not any(s.key in a.segment_keys for a in assignments.values()))
+    used = {k for a in assignments.values() for k in a.segment_keys}
+    unassigned_text = written_letters([s for s in segs if s.kind not in ("header", "crossed_out") and s.key not in used])
+    by_id = {q.id: q for q in exam.questions}
+    answered_mains = {choice.main_of(by_id[qid], by_id).id for qid, a in assignments.items()
+                      if a.segment_keys and qid in by_id}
     pages = {p.index: p for p in db.scalars(select(Page).where(Page.submission_id == sub.id))}
     doc = open_working_copy(read_bytes(sub.file), {i: p.rotation_correction for i, p in pages.items()})
     try:
@@ -105,14 +109,16 @@ def evaluate_submission(db: Session, sub: Submission, provider: ModelProvider, r
             answer = [all_infos[k] for k in keys if k in all_infos]
             extra: list[str] = []
             if a and a.needs_review:
-                extra.append("Question identification is uncertain" + (f": {a.notes}" if a.notes else "."))
+                extra.append("Check that the right writing was matched to this question (Answer mapping tab)."
+                             + (f" {a.notes}" if a.notes and a.confidence == "low" else ""))
             if any(not s.legible for s in answer):
                 extra.append("Parts of this answer could not be read reliably.")
             if any(pages.get(s.page_index) and pages[s.page_index].excluded for s in answer):
                 answer = [s for s in answer if not pages[s.page_index].excluded]
             if not answer:
-                note = ("No answer was identified, but some content on the script was not matched to any question."
-                        if unassigned_text > 40 else None)
+                note = ("No answer was found, but some of the student's writing is not matched to any question. "
+                        "Check the Answer mapping tab."
+                        if unassigned_text >= 40 and not _skipped_by_choice(exam, q, by_id, answered_mains) else None)
                 result = harness.missing_answer_evaluation(ctx, provider, note)
             else:
                 result = harness.evaluate_question(provider, ctx, answer, all_infos, _images_for(doc, answer), extra)
@@ -123,6 +129,16 @@ def evaluate_submission(db: Session, sub: Submission, provider: ModelProvider, r
     finally:
         doc.close()
     recompute_totals(db, sub)
+
+
+def _skipped_by_choice(exam: Exam, q: Question, by_id: dict[str, Question], answered_mains: set[str]) -> bool:
+    """True when the paper let the student leave this question out and they answered enough others."""
+    if not choice.has_rules(exam):
+        return False
+    main = choice.main_of(q, by_id)
+    if main.choice_group and any(by_id[m].choice_group == main.choice_group for m in answered_mains if m != main.id):
+        return True
+    return bool(exam.answer_count) and len(answered_mains) >= exam.answer_count
 
 
 def store_result(db: Session, sub: Submission, q: Question, result: harness.ValidatedEvaluation,

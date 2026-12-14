@@ -153,6 +153,11 @@ def delete_script(sid: str, user: User = Depends(require_teacher), db: Session =
     if db.scalar(select(Job).where(Job.submission_id == sub.id, Job.status == JobStatus.running.value)):
         raise HTTPException(409, "The script is being processed; try again in a moment.")
     delete_file(sub.file)
+    # Annotated copies carry the student's answers too.
+    for ad in db.scalars(select(AnnotatedDocument).where(AnnotatedDocument.submission_id == sub.id)):
+        f = db.get(StoredFile, ad.file_id)
+        if f is not None and f.deleted_at is None:
+            delete_file(f)
     audit(db, user_id=user.id, action="submission.delete", entity_type="submission", entity_id=sub.id,
           exam_id=sub.exam_id, filename=sub.original_filename)
     db.delete(sub)
@@ -469,11 +474,19 @@ def set_assignments(sid: str, body: AssignmentIn, user: User = Depends(require_t
         if list(a.segment_keys) != new_keys:
             changed.append(qid)
         a.segment_keys, a.method, a.confidence, a.needs_review, a.notes = new_keys, "teacher", "high", False, ""
-    sub.flags = [f for f in (sub.flags or []) if f.get("code") not in ("unassigned_content", "no_question_labels")]
+    waiting = sub.status == SubmissionStatus.needs_attention.value
+    sub.flags = [f for f in (sub.flags or []) if f.get("code") not in
+                 ("unassigned_content", "no_question_labels", "identification_fallback", "identification_repaired")]
     audit(db, user_id=user.id, action="submission.question_mapping", entity_type="submission", entity_id=sub.id,
           exam_id=sub.exam_id, changed_questions=len(changed))
     db.flush()
-    if changed:
+    if waiting:
+        # The script stopped before marking because its mapping was uncertain: the teacher's mapping is now
+        # the mapping, and every question is marked with it.
+        queue.cancel_for_submission(db, sub.id)
+        sub.status = SubmissionStatus.queued.value
+        queue.enqueue(db, sub, JobStage.evaluate.value, {"force": True})
+    elif changed:
         queue.cancel_for_submission(db, sub.id)
         sub.status = SubmissionStatus.queued.value
         queue.enqueue(db, sub, JobStage.evaluate.value, {"force": True, "question_ids": changed})

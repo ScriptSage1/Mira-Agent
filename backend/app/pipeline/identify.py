@@ -17,7 +17,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..ai import harness
-from ..ai.providers.base import ModelError, ModelProvider
+from ..ai.providers.base import ModelError, ModelProvider, TransientModelError
 from ..models import Question, QuestionAssignment, Segment, Submission
 from .coords import NormBox
 from .preprocess import Flag
@@ -34,10 +34,7 @@ _CONTD = re.compile(r"\b(contd|cont'd|continued|continuation)\b", re.IGNORECASE)
 
 
 def normalize_qnum(label: str) -> str:
-    s = label.strip().lower()
-    s = re.sub(r"^(q(uestion)?|ans(wer)?)\s*(no\.?)?\s*[\.:#\-]?\s*", "", s)
-    s = re.sub(r"[\s\.\(\)\[\]:\-]", "", s)
-    return s
+    return harness.normalize_question_number(label)
 
 
 @dataclass
@@ -89,6 +86,9 @@ def heuristic_assign(segments: list[Segment], leaves: list[Question], parents: d
     detected = [(s, detect_label(s.text, NormBox(s.x, s.y, s.w, s.h))) for s in segments]
     strong_count = sum(1 for _, lb in detected if lb and lb.strong)
     use_weak = strong_count == 0
+    listed = _in_answer_lists(detected, parents) if use_weak else set()
+    if listed:
+        detected = [(s, None if i in listed else lb) for i, (s, lb) in enumerate(detected)]
     assignments: dict[str, list[str]] = {n: [] for n in leaf_nums}
     confidence: dict[str, str] = {n: "high" for n in leaf_nums}
     unassigned: list[str] = []
@@ -125,7 +125,72 @@ def heuristic_assign(segments: list[Segment], leaves: list[Question], parents: d
     if use_weak and labels:
         notes.append("Only unprefixed numbers were found as labels; numbered lists inside answers may be mistaken "
                      "for question labels.")
+    if listed:
+        notes.append(f"{len(listed)} numbered point(s) inside answers were not taken as question labels.")
     return HeuristicResult(assignments, confidence, unassigned, labels, strong_count, notes)
+
+
+def _in_answer_lists(detected: list[tuple[Segment, Label | None]], parents: dict[str, list[str]]) -> set[int]:
+    """Indexes of bare numbers ("3) Temporal", "1. Content") that are points of a list inside an answer.
+
+    A bare number (no Q/Ans prefix, no part letter) is a list point when
+    - its question has parts but no part label ("a)") follows it closely: students answering a question with
+      parts write "3. a)" or "3." then "a)", while "3) Temporal" is a list point; or
+    - it belongs to a run of three or more consecutive numbers a few lines apart (1., 2., 3. …)."""
+    bare = [i for i, (_, lb) in enumerate(detected) if lb and lb.num and not lb.sub and not lb.strong]
+    listed: set[int] = set()
+    for i in bare:
+        if detected[i][1].num in parents:  # type: ignore[union-attr]
+            nxt = next((j for j in range(i + 1, min(i + 4, len(detected))) if detected[j][1]), None)
+            nlb = detected[nxt][1] if nxt is not None else None
+            if not (nlb and not nlb.num and nlb.sub):
+                listed.add(i)
+    run: list[int] = []
+    for i in bare:
+        if run and i - run[-1] <= 3 and int(detected[i][1].num) == int(detected[run[-1]][1].num) + 1:  # type: ignore[union-attr]
+            run.append(i)
+            continue
+        if len(run) >= 3:
+            listed.update(run)
+        run = [i]
+    if len(run) >= 3:
+        listed.update(run)
+    return listed
+
+
+_READER_NOTE = re.compile(r"\[[^\[\]]*\]")
+
+
+def written_letters(segments: list[Segment]) -> int:
+    """How much real writing the segments hold, in letters.
+
+    Leaves out what is not the student's answer: the reader's bracketed descriptions ("[printed barcode]",
+    "[logo at top left]"), page numbers and stray marks. Used to decide whether leftover content matters."""
+    total = 0
+    for s in segments:
+        text = s.text or ""
+        for _ in range(3):  # nested brackets
+            text = _READER_NOTE.sub(" ", text)
+        letters = len(re.findall(r"[A-Za-z]", text))
+        total += letters if letters >= 12 else 0  # "Extra", "Ans", a lone word: not an answer
+    return total
+
+
+def _fallback_flag(sub: Submission, heur: HeuristicResult, content: list[Segment], reason: str) -> Flag:
+    """The model could not map the answers. The label detector's mapping is kept as a draft; it is used for
+    marking only when its own evidence is unambiguous (prefixed labels, nothing uncertain, nothing left over)
+    or after the teacher has looked at the script. Otherwise the script stops for the teacher."""
+    left = {s.key for s in content} - {k for keys in heur.assignments.values() for k in keys}
+    left_text = written_letters([s for s in content if s.key in left])
+    clear = (heur.strong_labels > 0 and not heur.notes and left_text < 40
+             and all(c == "high" for c in heur.confidence.values()))
+    if clear or sub.attention_acknowledged:
+        return Flag("identification_fallback", "warning",
+                    "The AI answer mapping was unavailable, so the student's own question labels were used. "
+                    "Check the Answer mapping.")
+    return Flag("identification_fallback", "blocking",
+                f"The AI could not map answers to questions ({reason[:160]}). The label detector's guess is "
+                "saved as a draft: check it under Answer mapping and save it, or continue to mark with it.")
 
 
 def _jaccard(a: set[str], b: set[str]) -> float:
@@ -163,45 +228,44 @@ def identify_submission(db: Session, sub: Submission, provider: ModelProvider) -
         conf[only] = "high"
 
     if not provider.is_mock and content:
+        infos = [harness.SegmentInfo(s.key, s.page_index, s.kind, s.text, NormBox(s.x, s.y, s.w, s.h), s.source)
+                 for s in content]
         try:
-            infos = [harness.SegmentInfo(s.key, s.page_index, s.kind, s.text, NormBox(s.x, s.y, s.w, s.h), s.source)
-                     for s in content]
-            req = harness.build_identify_request(
-                sub.anon_code, [{"number": normalize_qnum(q.number), "text": q.text} for q in leaves], infos,
-                {k: v for k, v in heur.assignments.items() if v})
-            resp = provider.generate(req)
-            out = harness.parse_identify(resp.data, set(leaf_by_num), {s.key for s in content})
-            model_map = {n: [] for n in leaf_by_num}
-            model_conf = {n: "high" for n in leaf_by_num}
-            for a in out.assignments:
-                model_map[a.question_number] = a.segment_ids
-                model_conf[a.question_number] = a.confidence
-                if a.note:
-                    notes[a.question_number] = a.note[:300]
-            for n in leaf_by_num:
-                if heur.labels_found and _jaccard(set(model_map[n]), set(heur.assignments.get(n, []))) < 0.75:
-                    model_conf[n] = "low" if model_conf[n] == "low" else "medium"
-                    notes[n] = (notes.get(n, "") + " Label detector and model disagreed on this answer's extent.").strip()
-            final, conf, method = model_map, model_conf, "model"
-            unassigned = out.unassigned_segment_ids
+            out = harness.identify_answers(
+                provider, sub.anon_code, [{"number": normalize_qnum(q.number), "text": q.text} for q in leaves],
+                infos, {k: v for k, v in heur.assignments.items() if v})
+        except TransientModelError:
+            raise  # rate limit / timeout: the job is retried later rather than marked with a weaker method
         except ModelError as e:
             log.info("model identification unavailable: %s", e)
-            flags.append(Flag("identification_fallback", "warning",
-                              "Automatic answer identification used the label detector only."))
-        except ValueError as e:  # schema validation failure
-            log.info("model identification invalid: %s", e)
-            flags.append(Flag("identification_fallback", "warning",
-                              "Automatic answer identification used the label detector only."))
+            flags.append(_fallback_flag(sub, heur, content, str(e)))
+        else:
+            notes.update(out.notes)
+            for n in leaf_by_num:
+                # Bare numbers ("1.", "3)") are too ambiguous to argue with the model; prefixed labels are not.
+                if heur.strong_labels and _jaccard(set(out.assignments[n]), set(heur.assignments.get(n, []))) < 0.75:
+                    out.confidence[n] = "low" if out.confidence[n] == "low" else "medium"
+                    notes[n] = (notes.get(n, "") + " Label detector and model disagreed on this answer's extent.").strip()
+            final, conf, method = out.assignments, out.confidence, "model"
+            unassigned = out.unassigned
+            if out.issues:
+                log.info("identification output corrected: %s", "; ".join(out.issues[:5]))
+                flags.append(Flag("identification_repaired", "warning",
+                                  f"The AI answer mapping had {len(out.issues)} problem(s) that were corrected "
+                                  f"(e.g. {out.issues[0]}). Check the mapping of: "
+                                  f"{', '.join(sorted(out.affected)) or 'the flagged answers'}."))
 
     if heur.notes and method == "heuristic":
         for n in final:
             if final[n]:
                 notes[n] = heur.notes[0]
 
-    unassigned_text = sum(len(s.text) for s in content if s.key in set(unassigned))
-    if unassigned_text > 40:
+    left = [s for s in content if s.key in set(unassigned)]
+    if written_letters(left) >= 40:
+        pages = sorted({s.page_index + 1 for s in left if written_letters([s])})
         flags.append(Flag("unassigned_content", "warning",
-                          "Some written content could not be matched to any question; check the question mapping."))
+                          "Some of the student's writing is not matched to any question (page "
+                          f"{', '.join(map(str, pages))}). Check the Answer mapping tab."))
     if content and not any(final.values()):
         flags.append(Flag("no_question_labels", "blocking",
                           "Could not tell which answers belong to which questions. Assign them manually."))

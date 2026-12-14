@@ -1,13 +1,15 @@
 import { useState } from "react";
-import { NavLink, Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
+import { TabList, Tab } from "@astryxdesign/core/TabList";
 import { del, get, post } from "../api";
 import { useAuth } from "../auth";
-import { ErrorBanner, fmtDate, useAction, useLoad, usePoll } from "../components/ui";
+import { Btn, ErrorBanner, Icon, Notice, Tag, fmtDate, useAction, useLoad, usePoll } from "../components/ui";
 import type { ExamDetail, Submission } from "../types";
 import ExamSetup from "./ExamSetup";
 import Roster from "./Roster";
 import Scripts from "./Scripts";
 import Processing from "./Processing";
+import PixelProgress from "../components/PixelProgress";
 import Calibration from "./Calibration";
 
 export interface ExamTabProps {
@@ -17,6 +19,7 @@ export interface ExamTabProps {
 
 export default function ExamPage() {
   const { examId } = useParams();
+  const loc = useLocation();
   const { data: exam, error, reload } = useLoad(() => get<ExamDetail>(`/exams/${examId}`), [examId]);
   const busy = !!exam && (exam.stats.jobs_queued > 0 || exam.stats.jobs_running > 0);
   usePoll(reload, busy, 3000);
@@ -25,32 +28,37 @@ export default function ExamPage() {
   const s = exam.stats;
   const base = `/exams/${exam.id}`;
   const toReview = s.evaluated + s.needs_review;
+  const current = loc.pathname.slice(base.length).replace(/^\//, "").split("/")[0] || "overview";
+  const facts = [exam.subject, exam.course, exam.semester, exam.exam_date].filter(Boolean) as string[];
   return (
     <div className="page">
-      <div className="row top">
-        <div>
-          <div className="small muted"><NavLink to="/">Examinations</NavLink> /</div>
+      <div className="page-head" style={{ marginBottom: "var(--spacing-4)" }}>
+        <div className="titles">
+          <span className="crumb"><Link to="/">Examinations</Link></span>
           <h1>{exam.name}</h1>
-          <div className="muted small">
-            {[exam.subject, exam.course, exam.semester, exam.exam_date].filter(Boolean).join(" · ")} · {exam.max_marks} marks
+          <div className="facts">
+            {facts.map((f) => <span key={f}>{f}</span>)}
+            <span>{exam.max_marks} marks</span>
           </div>
         </div>
         <div className="spacer" />
-        {busy ? <span className="badge blue">Processing {s.jobs_running + s.jobs_queued} job(s)…</span> : null}
-        {exam.processing_paused ? <span className="badge amber">Processing paused</span> : null}
+        {exam.processing_paused && !busy ? <Tag label="Processing paused" tone="warning" /> : null}
       </div>
-      <nav className="tabs">
-        <NavLink to={base} end>Overview</NavLink>
-        <NavLink to={`${base}/setup`}>
-          Questions &amp; rubric{!exam.validation.ready ? <span className="count" style={{ background: "#fbe9e7", color: "#c2372b" }}>!</span> : null}
-        </NavLink>
-        <NavLink to={`${base}/students`}>Students<span className="count">{s.students}</span></NavLink>
-        <NavLink to={`${base}/scripts`}>Scripts<span className="count">{s.uploaded}</span></NavLink>
-        <NavLink to={`${base}/processing`}>Processing{s.jobs_failed ? <span className="count" style={{ background: "#fbe9e7", color: "#c2372b" }}>{s.jobs_failed}</span> : null}</NavLink>
-        <NavLink to={`${base}/calibration`}>Calibration</NavLink>
-        <NavLink to={`${base}/publish`}>Publish{toReview ? <span className="count">{toReview} to review</span> : null}</NavLink>
-        <NavLink to={`${base}/audit`}>Audit log</NavLink>
-      </nav>
+      <PixelProgress examId={exam.id} paused={exam.processing_paused} busy={busy} />
+      <div className="exam-tabs">
+        <TabList value={current} onChange={() => undefined} hasDivider edge="outsetStart">
+          <Tab value="overview" label="Overview" href={base} />
+          <Tab value="setup" label="Questions and rubric" href={`${base}/setup`}
+            endContent={!exam.validation.ready ? <Icon icon={"warning" as never} size="sm" color="error" label="Not ready" /> : undefined} />
+          <Tab value="students" label="Students" href={`${base}/students`} endContent={<span className="count">{s.students}</span>} />
+          <Tab value="scripts" label="Scripts" href={`${base}/scripts`} endContent={<span className="count">{s.uploaded}</span>} />
+          <Tab value="processing" label="Processing" href={`${base}/processing`}
+            endContent={s.jobs_failed ? <span className="count error-text">{s.jobs_failed} failed</span> : undefined} />
+          <Tab value="calibration" label="Calibration" href={`${base}/calibration`} />
+          <Tab value="publish" label="Publish" href={`${base}/publish`} endContent={toReview ? <span className="count">{toReview} to review</span> : undefined} />
+          <Tab value="audit" label="Audit log" href={`${base}/audit`} />
+        </TabList>
+      </div>
       <Routes>
         <Route index element={<Overview exam={exam} reload={reload} />} />
         <Route path="setup" element={<ExamSetup exam={exam} reload={reload} />} />
@@ -65,19 +73,12 @@ export default function ExamPage() {
   );
 }
 
-function Stat({ v, l, tone }: { v: number | string; l: string; tone?: string }) {
-  return (
-    <div className="card stat">
-      <div className="v" style={tone ? { color: tone } : undefined}>{v}</div>
-      <div className="l">{l}</div>
-    </div>
-  );
-}
-
 function Overview({ exam, reload }: ExamTabProps) {
   const s = exam.stats;
   const { config } = useAuth();
   const { busy, error, run } = useAction();
+  const toReview = s.evaluated + s.needs_review;
+  const attention = s.needs_attention + s.failed;
   const steps: [string, boolean, string, string][] = [
     ["Add questions and a rubric for every question", exam.validation.ready, "setup", "Open setup"],
     ["Add students to the roster", s.students > 0, "students", "Add students"],
@@ -87,52 +88,49 @@ function Overview({ exam, reload }: ExamTabProps) {
     ["Review and approve every script", s.uploaded > 0 && s.approved + s.published === s.uploaded, "publish", "Review"],
     ["Publish results to students", s.published > 0, "publish", "Publish"],
   ];
+  const next = steps.findIndex(([, done], i) => !done && i !== 3);
   return (
     <div className="stack">
       {config?.demo_mode ? (
-        <div className="banner demo">
-          <b>Demo mode.</b> No AI model is configured (MODEL_PROVIDER=mock). Suggested marks come from keyword overlap with
-          the rubric, are labelled “DEMO” and always flagged for review. Configure a model provider for real evaluation.
-        </div>
-      ) : config ? (
-        <div className="banner info small">Evaluations use <b>{config.model}</b> via {config.provider}. AI marks are suggestions; nothing reaches students until you approve and publish.</div>
+        <Notice tone="warning">
+          Demo mode. No AI model is configured (MODEL_PROVIDER=mock). Suggested marks come from keyword overlap with the rubric,
+          are labelled demo and are always flagged for review. Configure a model provider for real evaluation.
+        </Notice>
       ) : null}
       {exam.stale_evaluations ? (
-        <div className="banner error row">
-          <span>
-            The rubric changed after {exam.stale_evaluations} question evaluation(s) in {exam.stale_scripts} script(s) were produced.
-            Those marks are out of date.
-          </span>
-          <div className="spacer" />
-          <button className="small" disabled={busy} onClick={() => run(async () => { await post(`/exams/${exam.id}/reevaluate-stale`); await reload(); })}>
-            Re-evaluate affected questions
-          </button>
-        </div>
+        <Notice tone="error" action={<Btn size="sm" disabled={busy} onClick={() => run(async () => { await post(`/exams/${exam.id}/reevaluate-stale`); await reload(); })}>Re-evaluate affected questions</Btn>}>
+          The rubric changed after {exam.stale_evaluations} question evaluation(s) in {exam.stale_scripts} script(s) were produced. Those marks are out of date.
+        </Notice>
       ) : null}
       <ErrorBanner error={error} />
-      <div className="grid stats">
-        <Stat v={s.uploaded} l="Scripts uploaded" />
-        <Stat v={s.pending + s.processing} l="Not yet evaluated" tone="#7a2c6e" />
-        <Stat v={s.needs_attention} l="Need attention" tone={s.needs_attention ? "#c2372b" : undefined} />
-        <Stat v={s.failed} l="Failed" tone={s.failed ? "#c2372b" : undefined} />
-        <Stat v={s.evaluated + s.needs_review} l="Awaiting review" tone="#d98505" />
-        <Stat v={s.needs_review} l="Flagged for review" />
-        <Stat v={s.approved} l="Approved" />
-        <Stat v={s.published} l="Published" tone="#1a8c45" />
+      <div className="card flush summary">
+        <div className="key"><span className="v">{toReview}</span><span className="l">Waiting for your review{s.needs_review ? `, ${s.needs_review} flagged` : ""}</span></div>
+        <div><span className="v">{s.uploaded}</span><span className="l">Scripts uploaded</span></div>
+        <div><span className="v">{s.pending + s.processing}</span><span className="l">Not yet evaluated</span></div>
+        <div><span className={`v ${attention ? "alert" : ""}`}>{attention}</span><span className="l">Need attention or failed</span></div>
+        <div><span className="v">{s.approved + s.published}</span><span className="l">Approved, {s.published} published</span></div>
       </div>
-      <div className="card">
-        <h2>Workflow</h2>
-        <table className="data">
-          <tbody>
+      <div className="split">
+        <div className="card">
+          <div className="card-head"><h2>Workflow</h2></div>
+          <ol className="steps">
             {steps.map(([label, done, to, action], i) => (
-              <tr key={i}>
-                <td style={{ width: 28 }}>{done ? <span style={{ color: "#1a8c45" }}>✓</span> : <span className="faint">{i + 1}</span>}</td>
-                <td>{label}</td>
-                <td className="right"><NavLink className="btn small" to={`/exams/${exam.id}/${to}`}>{action}</NavLink></td>
-              </tr>
+              <li key={i} className={done ? "done" : ""}>
+                <span className="mark">{done ? <Icon icon={"check" as never} size="xsm" label="Done" /> : i + 1}</span>
+                <span className="label">{label}</span>
+                <Btn size="sm" variant={i === next ? "primary" : "secondary"} href={`/exams/${exam.id}/${to}`}>{action}</Btn>
+              </li>
             ))}
-          </tbody>
-        </table>
+          </ol>
+        </div>
+        <div className="card">
+          <div className="card-head"><h2>How marks are made</h2></div>
+          <div className="stack tight">
+            {config && !config.demo_mode ? <p>Evaluations use <b>{config.model}</b> through {config.provider}.</p> : null}
+            <p className="muted">Every mark is a suggestion until you approve it. The model marks only against the rubric's criteria, and each mark points to the place in the answer it came from.</p>
+            <p className="muted">Nothing reaches a student until you approve the script and publish the results.</p>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -149,21 +147,21 @@ function Publish({ exam, reload }: ExamTabProps) {
   return (
     <div className="stack">
       <ErrorBanner error={error} />
-      {result ? <div className="banner ok">{result}</div> : null}
-      <div className="card">
-        <div className="section-title"><h2>Awaiting review</h2><span className="badge amber">{toReview.length}</span></div>
-        {toReview.length === 0 ? <p className="muted">Nothing waiting for review.</p> : (
+      {result ? <Notice tone="success">{result}</Notice> : null}
+      <div className="card flush">
+        <div className="card-head"><h2>Waiting for review</h2><span className="aside">{toReview.length}</span></div>
+        {toReview.length === 0 ? <div className="empty">Nothing waiting for review.</div> : (
           <table className="data">
-            <thead><tr><th>Script</th><th>Student</th><th>Status</th><th className="right">AI total</th><th className="right">Current total</th><th /></tr></thead>
+            <thead><tr><th>Script</th><th>Student</th><th>Status</th><th className="right">Suggested total</th><th className="right">Current total</th><th /></tr></thead>
             <tbody>
               {toReview.map((s) => (
                 <tr key={s.id} className="clickable" onClick={() => nav(`/review/${s.id}`)}>
                   <td className="mono">{s.anon_code}</td>
-                  <td>{s.student ? `${s.student.roll_number} · ${s.student.name}` : <span className="warn-text">not linked</span>}</td>
-                  <td>{s.status === "needs_review" ? <span className="badge amber">Flagged</span> : <span className="badge green">Ready</span>} {s.stale ? <span className="badge red">Rubric changed</span> : null}</td>
+                  <td>{s.student ? <>{s.student.name}<span className="cell-sub">{s.student.roll_number}</span></> : <span className="warn-text">Not linked</span>}</td>
+                  <td><div className="row tight">{s.status === "needs_review" ? <Tag label="Flagged" tone="warning" /> : <Tag label="Ready" tone="success" />}{s.stale ? <Tag label="Rubric changed" tone="error" /> : null}</div></td>
                   <td className="right num">{s.total_ai ?? "–"}</td>
                   <td className="right num">{s.total_final ?? "–"}</td>
-                  <td className="right"><span className="btn small">Review →</span></td>
+                  <td className="right"><Btn size="sm" href={`/review/${s.id}`}>Review</Btn></td>
                 </tr>
               ))}
             </tbody>
@@ -171,42 +169,47 @@ function Publish({ exam, reload }: ExamTabProps) {
         )}
       </div>
       <div className="card">
-        <div className="section-title">
-          <h2>Approved, not yet published</h2><span className="badge slate">{approved.length}</span>
+        <div className="card-head">
+          <h2>Approved, not yet published</h2><span className="aside">{approved.length}</span>
           <div className="spacer" />
-          <button className="primary" disabled={busy || approved.length === 0}
+          <Btn variant="primary" disabled={busy || approved.length === 0}
             onClick={() => run(async () => {
               const r = await post<{ published: number; skipped: { submission_id: string; reason: string }[] }>(`/exams/${exam.id}/publish`, {});
               setResult(`Published ${r.published} result(s).` + (r.skipped.length ? ` Skipped ${r.skipped.length}: ${[...new Set(r.skipped.map((x) => x.reason))].join("; ")}.` : ""));
               await Promise.all([reload(), reloadSubs()]);
             })}>
             Publish approved results
-          </button>
+          </Btn>
         </div>
-        <p className="muted small">Students see only their own published result: final marks, criterion outcomes, approved feedback and evidence boxes. Internal notes, AI reasoning you did not approve and review flags are never shown.</p>
-        {approved.map((s) => (
-          <div key={s.id} className="row small" style={{ padding: "4px 0" }}>
-            <span className="mono">{s.anon_code}</span>
-            <span>{s.student ? `${s.student.roll_number} · ${s.student.name}` : <span className="warn-text">no student linked: will be skipped</span>}</span>
-            <span className="spacer" />
-            <span className="num">{s.total_final}</span>
-          </div>
-        ))}
+        <p className="muted prose">Students see only their own published result: final marks, criterion outcomes, approved feedback and evidence boxes. Internal notes, AI reasoning you did not approve and review flags are never shown.</p>
+        {approved.length ? (
+          <table className="data" style={{ marginTop: "var(--spacing-3)" }}>
+            <tbody>
+              {approved.map((s) => (
+                <tr key={s.id}>
+                  <td className="mono">{s.anon_code}</td>
+                  <td>{s.student ? `${s.student.roll_number}, ${s.student.name}` : <span className="warn-text">No student linked: will be skipped</span>}</td>
+                  <td className="right num">{s.total_final}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
       </div>
       <div className="card">
-        <div className="section-title">
-          <h2>Published</h2><span className="badge green">{published.length}</span>
+        <div className="card-head">
+          <h2>Published</h2><span className="aside">{published.length}</span>
           <div className="spacer" />
-          <button className="danger" disabled={busy || published.length === 0}
+          <Btn variant="danger" disabled={busy || published.length === 0}
             onClick={() => window.confirm("Withdraw all published results from students?") && run(async () => {
               const r = await post<{ withdrawn: number }>(`/exams/${exam.id}/unpublish`);
               setResult(`Withdrew ${r.withdrawn} result(s).`);
               await Promise.all([reload(), reloadSubs()]);
             })}>
             Withdraw all
-          </button>
+          </Btn>
         </div>
-        {exam.published_at ? <p className="muted small">Last published {fmtDate(exam.published_at)}.</p> : <p className="muted">Nothing published yet.</p>}
+        <p className="muted">{exam.published_at ? `Last published ${fmtDate(exam.published_at)}.` : "Nothing published yet."}</p>
       </div>
       <Retention exam={exam} reload={reload} />
     </div>
@@ -219,20 +222,22 @@ function Retention({ exam, reload }: ExamTabProps) {
   const [msg, setMsg] = useState<string | null>(null);
   return (
     <div className="card">
-      <h2>Data retention</h2>
-      <p className="muted small">Script files are kept for {exam.retention_days} days after publication (set on the setup page) and then deleted by the <code>purge-expired</code> maintenance command. Marks, the audit trail and the annotated copies students see are kept. You can delete files now.</p>
-      <ErrorBanner error={error} />
-      {msg ? <div className="banner ok">{msg}</div> : null}
-      <div className="row">
-        <button className="danger" disabled={busy} onClick={() => window.confirm("Delete all uploaded script PDFs and working copies for this examination? Marks and the annotated copies already published to students are kept. Deleted files cannot be recovered, and unreviewed scripts can no longer be viewed or re-evaluated.") && run(async () => {
-          const r = await post<{ files_deleted: number }>(`/exams/${exam.id}/purge-files`, { include_published: false });
-          setMsg(`Deleted ${r.files_deleted} file(s).`);
-          await reload();
-        })}>Delete script files now</button>
-        <button className="danger" disabled={busy} onClick={() => window.confirm(`Delete the examination "${exam.name}" with all scripts, marks and published results? This cannot be undone.`) && run(async () => {
-          await del(`/exams/${exam.id}`);
-          nav("/");
-        })}>Delete examination</button>
+      <div className="card-head"><h2>Data retention</h2></div>
+      <div className="stack">
+        <p className="muted prose">Script files are kept for {exam.retention_days} days after publication (set on the setup page) and then deleted by the <code>purge-expired</code> maintenance command. Marks, the audit trail and the annotated copies students see are kept. You can delete files now.</p>
+        <ErrorBanner error={error} />
+        {msg ? <Notice tone="success">{msg}</Notice> : null}
+        <div className="row">
+          <Btn variant="danger" disabled={busy} onClick={() => window.confirm("Delete all uploaded script PDFs and working copies for this examination? Marks and the annotated copies already published to students are kept. Deleted files cannot be recovered, and unreviewed scripts can no longer be viewed or re-evaluated.") && run(async () => {
+            const r = await post<{ files_deleted: number }>(`/exams/${exam.id}/purge-files`, { include_published: false });
+            setMsg(`Deleted ${r.files_deleted} file(s).`);
+            await reload();
+          })}>Delete script files now</Btn>
+          <Btn variant="danger" disabled={busy} onClick={() => window.confirm(`Delete the examination "${exam.name}" with all scripts, marks and published results? This cannot be undone.`) && run(async () => {
+            await del(`/exams/${exam.id}`);
+            nav("/");
+          })}>Delete examination</Btn>
+        </div>
       </div>
     </div>
   );
@@ -243,17 +248,17 @@ interface AuditRow { id: number; at: string; user: string; action: string; entit
 function Audit({ exam }: ExamTabProps) {
   const { data, error } = useLoad(() => get<AuditRow[]>(`/exams/${exam.id}/audit`), [exam.id]);
   return (
-    <div className="card">
+    <div className="card flush">
       <ErrorBanner error={error} />
       <table className="data">
         <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Details</th></tr></thead>
         <tbody>
           {data?.map((r) => (
             <tr key={r.id}>
-              <td className="nowrap small">{fmtDate(r.at)}</td>
-              <td>{r.user}</td>
-              <td className="mono">{r.action}</td>
-              <td className="small muted mono">{Object.entries(r.details || {}).map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join("  ")}</td>
+              <td className="nowrap small top">{fmtDate(r.at)}</td>
+              <td className="top">{r.user}</td>
+              <td className="mono top">{r.action}</td>
+              <td className="small muted mono top">{Object.entries(r.details || {}).map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join("  ")}</td>
             </tr>
           ))}
         </tbody>

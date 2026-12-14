@@ -27,9 +27,9 @@ from ..models import (
     User,
 )
 from ..security import get_exam_for_teacher, hash_password, require_teacher
-from ..services import publication, qpaper, retention
+from ..services import choice, publication, qpaper, retention, scheme, scoring
 from ..services import rubric as rubric_svc
-from ..storage import read_bytes, save_bytes
+from ..storage import delete_file, read_bytes, save_bytes
 from .serializers import exam_out, question_out, student_out
 
 router = APIRouter(prefix="/api", tags=["exams"])
@@ -123,11 +123,22 @@ def update_exam(exam_id: str, body: ExamIn, user: User = Depends(require_teacher
 def delete_exam(exam_id: str, user: User = Depends(require_teacher), db: Session = Depends(get_db)):
     exam = get_exam_for_teacher(db, exam_id, user)
     retention.purge_exam_files(db, exam, user.id, include_published=True)
+    _drop_file(db, exam.question_paper_file_id)
+    _drop_file(db, exam.marking_scheme_file_id)
     audit(db, user_id=user.id, action="exam.delete", entity_type="exam", entity_id=exam.id, exam_id=exam.id,
           name=exam.name)
     db.delete(exam)
     db.commit()
     return {"ok": True}
+
+
+def _drop_file(db: Session, file_id: str | None) -> None:
+    """Delete the bytes of a question paper or marking scheme that is being replaced or removed."""
+    from ..models import StoredFile
+
+    f = db.get(StoredFile, file_id) if file_id else None
+    if f is not None and f.deleted_at is None:
+        delete_file(f)
 
 
 @router.patch("/exams/{exam_id}/processing")
@@ -143,21 +154,42 @@ def set_processing(exam_id: str, body: dict, user: User = Depends(require_teache
 # ---------------------------------------------------------------- question paper
 
 
-@router.post("/exams/{exam_id}/question-paper")
-async def upload_question_paper(exam_id: str, file: UploadFile = File(...), user: User = Depends(require_teacher),
-                                db: Session = Depends(get_db)):
-    exam = get_exam_for_teacher(db, exam_id, user)
-    data = await file.read()
-    if len(data) > settings.max_upload_mb * 1024 ** 2:
-        raise HTTPException(413, f"File exceeds {settings.max_upload_mb} MB.")
-    if not data.startswith(b"%PDF"):
-        raise HTTPException(415, "Upload a PDF file.")
+async def _read_document(files: list[UploadFile]) -> tuple[bytes, str, int]:
+    """Uploaded PDFs, photos or scans (one per page, in order) as one PDF plus its text layer."""
+    if not files:
+        raise HTTPException(422, "Choose a file.")
+    if len(files) > 30:
+        raise HTTPException(413, "Upload at most 30 files at once.")
+    parts: list[bytes] = []
+    size = 0
+    for f in files:
+        raw = await f.read()
+        size += len(raw)
+        if size > settings.max_upload_mb * 1024 ** 2:
+            raise HTTPException(413, f"Files exceed {settings.max_upload_mb} MB.")
+        try:
+            parts.append(qpaper.as_pdf(raw))
+        except ValueError as e:
+            raise HTTPException(415, f"{f.filename or 'File'}: {e}")
+    try:
+        data = qpaper.join_pdfs(parts)
+    except Exception:
+        raise HTTPException(422, "The file could not be opened.")
     try:
         text, pages, _ = qpaper.extract_text(data)
     except Exception:
-        raise HTTPException(422, "The PDF could not be opened.")
-    stored = save_bytes(db, data, kind="question_paper", original_name=file.filename or "question_paper.pdf",
+        raise HTTPException(422, "The file could not be opened.")
+    return data, text, pages
+
+
+@router.post("/exams/{exam_id}/question-paper")
+async def upload_question_paper(exam_id: str, file: list[UploadFile] = File(...), user: User = Depends(require_teacher),
+                                db: Session = Depends(get_db)):
+    exam = get_exam_for_teacher(db, exam_id, user)
+    data, text, pages = await _read_document(file)
+    stored = save_bytes(db, data, kind="question_paper", original_name=file[0].filename or "question_paper.pdf",
                         created_by=user.id)
+    _drop_file(db, exam.question_paper_file_id)
     exam.question_paper_file_id = stored.id
     exam.question_paper_text = text
     audit(db, user_id=user.id, action="exam.question_paper", entity_type="exam", entity_id=exam.id, exam_id=exam.id)
@@ -188,6 +220,99 @@ def extract_questions(exam_id: str, user: User = Depends(require_teacher), db: S
 
     data = read_bytes(db.get(StoredFile, exam.question_paper_file_id))
     return qpaper.extract_questions(data, get_provider())
+
+
+# ---------------------------------------------------------------- marking scheme
+
+
+@router.post("/exams/{exam_id}/marking-scheme")
+async def upload_marking_scheme(exam_id: str, file: list[UploadFile] = File(...), user: User = Depends(require_teacher),
+                                db: Session = Depends(get_db)):
+    exam = get_exam_for_teacher(db, exam_id, user)
+    data, text, pages = await _read_document(file)
+    stored = save_bytes(db, data, kind="marking_scheme", original_name=file[0].filename or "marking_scheme.pdf",
+                        created_by=user.id)
+    _drop_file(db, exam.marking_scheme_file_id)
+    exam.marking_scheme_file_id = stored.id
+    audit(db, user_id=user.id, action="exam.marking_scheme", entity_type="exam", entity_id=exam.id, exam_id=exam.id)
+    db.commit()
+    return {"pages": pages, "has_text": bool(text)}
+
+
+@router.get("/exams/{exam_id}/marking-scheme")
+def get_marking_scheme(exam_id: str, user: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    exam = get_exam_for_teacher(db, exam_id, user)
+    if not exam.marking_scheme_file_id:
+        raise HTTPException(404, "No marking scheme uploaded.")
+    from ..models import StoredFile
+
+    f = db.get(StoredFile, exam.marking_scheme_file_id)
+    return Response(read_bytes(f), media_type="application/pdf",
+                    headers={"Content-Disposition": 'inline; filename="marking_scheme.pdf"',
+                             "Cache-Control": "private, no-store"})
+
+
+@router.post("/exams/{exam_id}/marking-scheme/extract")
+def extract_marking_scheme(exam_id: str, user: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    """Return draft rubrics for the teacher to review; nothing is saved."""
+    exam = get_exam_for_teacher(db, exam_id, user)
+    if not exam.marking_scheme_file_id:
+        raise HTTPException(404, "Upload a marking scheme first.")
+    from ..models import StoredFile
+
+    data = read_bytes(db.get(StoredFile, exam.marking_scheme_file_id))
+    return scheme.extract_scheme(data, get_provider(), exam)
+
+
+class BulkRubricIn(BaseModel):
+    rubrics: list[dict[str, Any]]
+    append_instructions: str = ""
+
+
+@router.post("/exams/{exam_id}/rubrics/bulk")
+def bulk_save_rubrics(exam_id: str, body: BulkRubricIn, user: User = Depends(require_teacher),
+                      db: Session = Depends(get_db)):
+    """Apply reviewed drafts: [{question_id, criteria}]. Each replaces that part's criteria (penalties kept)."""
+    exam = get_exam_for_teacher(db, exam_id, user)
+    parents = {q.parent_id for q in exam.questions if q.parent_id}
+    saved = 0
+    for r in body.rubrics:
+        q = _question(db, exam, str(r.get("question_id", "")))
+        if q.id in parents:
+            raise HTTPException(422, f"Question {q.number} has sub-questions; rubrics belong to its parts.")
+        penalties = [{"id": p.id, "description": p.description, "marks": p.marks} for p in q.penalties]
+        rubric_svc.replace_rubric(db, q, list(r.get("criteria") or []), penalties)
+        saved += 1
+    note = body.append_instructions.strip()
+    if note and note not in (exam.instructions or ""):
+        exam.instructions = f"{exam.instructions.rstrip()}\n{note}".strip()
+    db.flush()
+    for q in exam.questions:
+        db.refresh(q)
+    rubric_svc.refresh_hashes(db, exam)
+    audit(db, user_id=user.id, action="rubric.bulk_update", entity_type="exam", entity_id=exam.id, exam_id=exam.id,
+          questions=saved, instructions_appended=bool(note))
+    db.commit()
+    return {"saved": saved, "validation": rubric_svc.validate_exam(exam)}
+
+
+class ChoiceRulesIn(BaseModel):
+    answer_count: Optional[int] = Field(default=None, ge=1, le=100)
+    choice_groups: list[list[str]] = []
+
+
+@router.put("/exams/{exam_id}/choice-rules")
+def set_choice_rules(exam_id: str, body: ChoiceRulesIn, user: User = Depends(require_teacher),
+                     db: Session = Depends(get_db)):
+    exam = get_exam_for_teacher(db, exam_id, user)
+    choice.set_rules(exam, body.answer_count, body.choice_groups)
+    db.flush()
+    for sub in db.scalars(select(Submission).where(Submission.exam_id == exam.id)):
+        scoring.recompute_totals(db, sub)
+    audit(db, user_id=user.id, action="exam.choice_rules", entity_type="exam", entity_id=exam.id, exam_id=exam.id,
+          answer_count=exam.answer_count, groups=choice.groups(exam))
+    db.commit()
+    return {"validation": rubric_svc.validate_exam(exam)}
 
 
 # ---------------------------------------------------------------- questions
@@ -238,31 +363,84 @@ def create_question(exam_id: str, body: QuestionIn, user: User = Depends(require
 @router.post("/exams/{exam_id}/questions/bulk")
 def bulk_create_questions(exam_id: str, body: dict, user: User = Depends(require_teacher),
                           db: Session = Depends(get_db)):
-    """Create questions from reviewed drafts: [{number, parent_number, text, max_marks, question_type}]."""
+    """Create questions from reviewed drafts: [{number, parent_number, text, max_marks, question_type}].
+
+    A part whose main question is neither on the exam nor in the drafts gets that main question
+    created for it (its marks are the sum of its parts). Parts are kept directly under their main
+    question. Optional ``answer_count`` / ``choice_groups`` set the exam's answering rules.
+    """
     exam = get_exam_for_teacher(db, exam_id, user)
-    drafts = body.get("questions") or []
+    drafts = [d for d in (body.get("questions") or []) if str(d.get("number", "")).strip()]
+    for d in drafts:
+        _check_type(d.get("question_type") or "descriptive")
     existing = {q.number.strip().lower(): q for q in exam.questions}
+    draft_nums = {str(d["number"]).strip().lower() for d in drafts}
+    parent_of = {str(d["number"]).strip().lower(): str(d.get("parent_number") or "").strip() for d in drafts}
+    part_marks: dict[str, float] = {}
+    for d in drafts:
+        pn = str(d.get("parent_number") or "").strip().lower()
+        if pn:
+            part_marks[pn] = part_marks.get(pn, 0.0) + float(d.get("max_marks") or 0)
     order = max((q.order_index for q in exam.questions), default=-1) + 1
     created = 0
-    for d in drafts:
-        num = str(d.get("number", "")).strip()
-        if not num or num.lower() in existing:
-            continue
-        qt = d.get("question_type") or "descriptive"
-        _check_type(qt)
-        parent = existing.get(str(d.get("parent_number") or "").strip().lower())
-        q = Question(exam_id=exam.id, number=num, text=str(d.get("text", "")), order_index=order,
-                     max_marks=float(d.get("max_marks") or 0), question_type=qt,
+
+    def add(num: str, text: str, marks: float, qt: str, parent: Question | None) -> Question:
+        nonlocal order, created
+        q = Question(exam_id=exam.id, number=num, text=text, order_index=order, max_marks=marks, question_type=qt,
                      parent_id=parent.id if parent else None)
         exam.questions.append(q)
         db.flush()
         existing[num.lower()] = q
         order += 1
         created += 1
+        return q
+
+    for d in drafts:
+        num = str(d["number"]).strip()
+        if num.lower() in existing:
+            continue
+        pn = parent_of[num.lower()]
+        parent = existing.get(pn.lower()) if pn else None
+        if pn and parent is None and pn.lower() not in draft_nums:
+            parent = add(pn, "", part_marks.get(pn.lower(), 0.0), "descriptive", None)
+        marks = float(d.get("max_marks") or 0) or part_marks.get(num.lower(), 0.0)
+        add(num, str(d.get("text", "")), marks, d.get("question_type") or "descriptive", parent)
+    # A main question drafted after its parts: link the parts to it now.
+    for num, pn in parent_of.items():
+        q, parent = existing.get(num), existing.get(pn.lower()) if pn else None
+        if q is not None and parent is not None and q.parent_id is None and q.id != parent.id:
+            q.parent_id = parent.id
+    _resequence(exam)
+    if "answer_count" in body or "choice_groups" in body:
+        choice.set_rules(exam, body.get("answer_count"), body.get("choice_groups") or [])
     audit(db, user_id=user.id, action="question.bulk_create", entity_type="exam", entity_id=exam.id, exam_id=exam.id,
-          created=created)
+          created=created, answer_count=exam.answer_count, groups=choice.groups(exam))
     db.commit()
     return {"created": created}
+
+
+def _resequence(exam: Exam) -> None:
+    """Main questions keep their order; each one's parts follow it directly."""
+    ordered = sorted(exam.questions, key=lambda q: q.order_index)
+    ids = {q.id for q in ordered}
+    children: dict[str, list[Question]] = {}
+    mains: list[Question] = []
+    for q in ordered:
+        if q.parent_id and q.parent_id in ids:
+            children.setdefault(q.parent_id, []).append(q)
+        else:
+            mains.append(q)
+    out: list[Question] = []
+
+    def walk(q: Question) -> None:
+        out.append(q)
+        for c in children.get(q.id, []):
+            walk(c)
+
+    for m in mains:
+        walk(m)
+    for i, q in enumerate(out):
+        q.order_index = i
 
 
 def _question(db: Session, exam: Exam, qid: str) -> Question:

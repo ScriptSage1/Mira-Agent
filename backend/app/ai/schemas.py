@@ -89,6 +89,26 @@ QUESTION_PAPER_SCHEMA = _obj({
         "question_type": {"type": "string", "enum": [
             "descriptive", "mathematical", "programming", "diagram", "multi_step", "short"]},
     })},
+    "answer_count": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+    "choice_groups": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+})
+
+MARKING_SCHEME_SCHEMA = _obj({
+    "rubrics": {"type": "array", "items": _obj({
+        "question_number": {"type": "string"},
+        "criteria": {"type": "array", "items": _obj({
+            "title": {"type": "string"},
+            "max_marks": {"type": "number"},
+            "description": {"type": "string"},
+            "partial_rules": {"type": "array", "items": _obj({
+                "condition": {"type": "string"},
+                "marks": {"type": "number"},
+            })},
+            "alternatives": {"type": "string"},
+        })},
+    })},
+    "general_notes": {"type": "array", "items": {"type": "string"}},
+    "unreadable": {"type": "array", "items": {"type": "string"}},
 })
 
 
@@ -170,3 +190,29 @@ class PaperQuestionOut(_Strict):
 
 class QuestionPaperOut(_Strict):
     questions: list[PaperQuestionOut] = Field(default_factory=list)
+    answer_count: Optional[int] = None
+    choice_groups: list[list[str]] = Field(default_factory=list)
+
+
+class SchemePartialOut(_Strict):
+    condition: str
+    marks: float
+
+
+class SchemeCriterionOut(_Strict):
+    title: str
+    max_marks: float
+    description: str
+    partial_rules: list[SchemePartialOut] = Field(default_factory=list)
+    alternatives: str = ""
+
+
+class SchemeRubricOut(_Strict):
+    question_number: str
+    criteria: list[SchemeCriterionOut] = Field(default_factory=list)
+
+
+class MarkingSchemeOut(_Strict):
+    rubrics: list[SchemeRubricOut] = Field(default_factory=list)
+    general_notes: list[str] = Field(default_factory=list)
+    unreadable: list[str] = Field(default_factory=list)

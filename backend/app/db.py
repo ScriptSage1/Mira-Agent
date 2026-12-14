@@ -53,6 +53,32 @@ def create_all() -> None:
     from . import models  # noqa: F401  (register tables)
 
     Base.metadata.create_all(get_engine())
+    _add_missing_columns(get_engine())
+
+
+def _add_missing_columns(engine: Engine) -> None:
+    """Additive schema upgrade: add new nullable columns to tables that already exist.
+
+    ``create_all`` creates missing tables but never alters existing ones, so a database made by an
+    older version would lack newer columns. Only nullable additions are supported; anything else
+    needs a real migration and fails loudly.
+    """
+    from sqlalchemy import inspect
+
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            have = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in have:
+                    continue
+                if not col.nullable:
+                    raise RuntimeError(f"Column {table.name}.{col.name} is missing and is not nullable; "
+                                       "this upgrade needs a migration.")
+                conn.exec_driver_sql(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" '
+                                     f"{col.type.compile(engine.dialect)}")
 
 
 def SessionLocal() -> Session:

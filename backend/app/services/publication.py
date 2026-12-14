@@ -27,6 +27,7 @@ from ..models import (
     User,
 )
 from ..pipeline.annotate import annotate_submission
+from . import choice, scoring
 from . import rubric as rubric_svc
 
 
@@ -36,10 +37,14 @@ def build_snapshot(db: Session, exam: Exam, sub: Submission, ad: AnnotatedDocume
                           .order_by(Question.order_index)))
     annotations = list(db.scalars(select(Annotation).where(Annotation.annotated_document_id == ad.id)))
     pages = list(db.scalars(select(Page).where(Page.submission_id == sub.id).order_by(Page.index)))
+    by_id = {q.id: q for q in exam.questions}
+    ruled = choice.has_rules(exam)
+    keep = choice.counted(exam, scoring.main_scores(exam, qes, "final_score")) if ruled else None
     questions = []
     for qe in qes:
         questions.append({
             "number": qe.question.number,
+            "counted": keep is None or choice.main_of(qe.question, by_id).id in keep,
             "text": qe.question.text,
             "max_marks": qe.max_marks,
             "score": qe.final_score,
@@ -55,8 +60,9 @@ def build_snapshot(db: Session, exam: Exam, sub: Submission, ad: AnnotatedDocume
     return {
         "exam": {"name": exam.name, "subject": exam.subject, "course": exam.course, "semester": exam.semester,
                  "date": exam.exam_date.isoformat() if exam.exam_date else None},
-        "total": sum(q["score"] for q in questions),
-        "max_total": sum(q["max_marks"] for q in questions),
+        "total": scoring.counted_total(exam, qes, "final_score"),
+        "max_total": choice.max_achievable(exam) if ruled else sum(q["max_marks"] for q in questions),
+        "rules": choice.describe(exam) if ruled else "",
         "questions": questions,
         "pages": [{"index": p.index, "width": p.width, "height": p.height} for p in pages],
         "annotations": [{

@@ -55,7 +55,8 @@ def run_preprocess(db: Session, job: Job, sub: Submission) -> str:
 def run_identify(db: Session, job: Job, sub: Submission) -> str:
     flags = identify_submission(db, sub, get_provider())
     sub.flags = [f for f in (sub.flags or []) if f.get("code") not in
-                 ("unassigned_content", "no_question_labels", "identification_fallback")] + [f.as_dict() for f in flags]
+                 ("unassigned_content", "no_question_labels", "identification_fallback",
+                  "identification_repaired")] + [f.as_dict() for f in flags]
     if any(f.severity == "blocking" for f in flags):
         sub.status = SubmissionStatus.needs_attention.value
         return "needs attention: answers could not be matched to questions"

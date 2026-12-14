@@ -21,6 +21,7 @@ from ..models import (
     User,
 )
 from ..security import get_exam_for_teacher, get_submission_for_teacher, require_teacher
+from ..services import choice
 from ..services import calibration as calib_svc
 from ..services import review as review_svc
 from ..services import rubric as rubric_svc
@@ -53,7 +54,8 @@ def get_evaluation(sid: str, user: User = Depends(require_teacher), db: Session 
     i = order.index(sub.id)
     return {
         "submission": submission_out(sub),
-        "exam": {"id": exam.id, "name": exam.name, "mark_step": exam.mark_step},
+        "exam": {"id": exam.id, "name": exam.name, "mark_step": exam.mark_step, "max_marks": exam.max_marks,
+                 "rules": choice.describe(exam) or None},
         "questions": questions,
         "leaf_questions": [{"id": q.id, "number": q.number, "max_marks": q.max_marks}
                            for q in rubric_svc.leaf_questions(exam)],

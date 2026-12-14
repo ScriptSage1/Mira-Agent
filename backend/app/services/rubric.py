@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..ai.harness import CriterionSpec, PenaltySpec, is_step_multiple
 from ..models import Exam, Question, QuestionEvaluation, RubricCriterion, RubricPenalty
+from . import choice
 
 QUESTION_TYPES = ["descriptive", "mathematical", "programming", "diagram", "multi_step", "short"]
 
@@ -74,17 +75,30 @@ def validate_question(question: Question, exam: Exam) -> dict[str, list[str]]:
 def validate_exam(exam: Exam) -> dict[str, Any]:
     per_q = {q.id: validate_question(q, exam) for q in exam.questions}
     top = [q for q in exam.questions if q.parent_id is None]
-    total = sum(q.max_marks for q in top)
+    ruled = choice.has_rules(exam)
+    total = choice.max_achievable(exam) if ruled else sum(q.max_marks for q in top)
     exam_errors: list[str] = []
     exam_warnings: list[str] = []
     if not exam.questions:
         exam_errors.append("Add questions before evaluating.")
+    if ruled and exam.answer_count and exam.answer_count > choice.choices(exam):
+        exam_warnings.append(f"The paper asks for {exam.answer_count} answers, but its alternatives leave only "
+                             f"{choice.choices(exam)} choices. Untick the rule that does not apply.")
+    for g in choice.groups(exam):
+        marks = {q.max_marks for q in top if q.number in g}
+        if len(marks) > 1:
+            exam_warnings.append(f"Alternatives {' or '.join(g)} carry different marks.")
     if exam.max_marks and abs(total - exam.max_marks) > 1e-9:
-        (exam_errors if total > exam.max_marks else exam_warnings).append(
-            f"Questions total {total:g} marks; the examination maximum is {exam.max_marks:g}.")
+        if ruled:
+            exam_errors.append(f"Under the answering rules ({choice.describe(exam)}) a student can score at most "
+                               f"{total:g} marks; the examination maximum is {exam.max_marks:g}.")
+        else:
+            (exam_errors if total > exam.max_marks else exam_warnings).append(
+                f"Questions total {total:g} marks; the examination maximum is {exam.max_marks:g}.")
     ready = not exam_errors and all(not v["errors"] for v in per_q.values())
     return {"ready": ready, "exam_errors": exam_errors, "exam_warnings": exam_warnings, "questions": per_q,
-            "questions_total": total}
+            "questions_total": total, "paper_total": sum(q.max_marks for q in top),
+            "rules": choice.describe(exam) if ruled else ""}
 
 
 def rubric_hash(question: Question, exam: Exam) -> str:

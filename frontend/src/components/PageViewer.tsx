@@ -55,19 +55,19 @@ export default function PageViewer(p: ViewerProps) {
           <img src={p.pageUrl(i)} alt={`Page ${i + 1}`} loading="lazy" draggable={false} style={{ aspectRatio: aspect(p.pageSizes?.[i]) }} />
           <span className="pg-label">
             Page {i + 1}
-            {p.excludedPages?.has(i) ? " · excluded" : ""}
+            {p.excludedPages?.has(i) ? ", excluded" : ""}
           </span>
           {p.segments
             ?.filter((s) => s.page_index === i)
             .map((s) => {
               const q = p.segmentQuestion?.[s.key];
-              const cls = ["seg", s.kind === "header" ? "header" : "", q ? "assigned" : "",
+              const cls = ["seg-box", s.kind === "header" ? "header" : "", q ? "assigned" : "",
                 p.selectedSegments?.has(s.key) ? "selected" : ""].join(" ");
               return (
                 <div
                   key={s.key}
                   className={cls}
-                  title={`${s.key} · ${s.kind}${s.legible ? "" : " · illegible"}\n${s.text.slice(0, 200)}`}
+                  title={`${s.key}, ${s.kind}${s.legible ? "" : ", illegible"}\n${s.text.slice(0, 200)}`}
                   style={pos(s)}
                   onClick={(e) => p.onSegmentClick?.(s, e)}
                 >
@@ -87,7 +87,7 @@ export default function PageViewer(p: ViewerProps) {
                   className={`box ${active ? "active" : ""} ${dim ? "dim" : ""}`}
                   style={{ ...pos(b), borderColor: b.color }}
                   onClick={() => p.onBoxClick?.(b)}
-                  title={b.note ? undefined : `${b.marker} · ${b.status}`}
+                  title={b.note ? undefined : `${b.marker}, ${b.status}`}
                 >
                   {hasNotes ? null : <span className="tag" style={{ background: b.color }}>{b.marker}</span>}
                 </div>
@@ -148,9 +148,9 @@ function pos(b: { x: number; y: number; w: number; h: number }): React.CSSProper
 
 export function Legend({ items }: { items?: { color: string; label: string }[] }) {
   const list = items ?? [
-    { color: "#1a8c45", label: "Criterion satisfied" },
-    { color: "#d98505", label: "Partially satisfied" },
-    { color: "#596b99", label: "Needs teacher review" },
+    { color: "var(--mira-ok)", label: "Criterion satisfied" },
+    { color: "var(--mira-partial)", label: "Partially satisfied" },
+    { color: "var(--mira-review)", label: "Needs teacher review" },
   ];
   return (
     <div className="legend">

@@ -410,6 +410,46 @@ def validate_evaluation(data: dict[str, Any], ctx: QuestionContext, answer_segme
     return out, errors, review
 
 
+_KEY_RE = re.compile(r"\b([A-Z]{1,3}\d{1,2})\b")
+
+
+def _criterion_keys(note: str, specs: dict[str, Any]) -> list[str]:
+    """Criterion keys a note is about: a leading "C3:" or a mention such as "C1 and C2 were awarded…"."""
+    return [k for k in dict.fromkeys(_KEY_RE.findall(note)) if k in specs]
+
+
+_WORD = re.compile(r"[a-z0-9]+(?:\.[0-9]+)?")
+_STOP = {"the", "a", "an", "and", "or", "of", "to", "is", "are", "was", "were", "for", "on", "in", "it", "its", "this",
+         "that", "as", "be", "so", "but", "not", "no", "with", "may", "should", "teacher", "student", "s"}
+
+
+def _stem(w: str) -> str:
+    """'confirmed', 'confirms', 'confirming' -> 'confirm': enough to compare two short notes."""
+    for suffix in ("ing", "ed", "es", "s"):
+        if len(w) > len(suffix) + 3 and w.endswith(suffix):
+            return w[: -len(suffix)]
+    return w
+
+
+def _similar(a: str, b: str) -> bool:
+    """Two notes that make the same point in different words (shared content words)."""
+    wa = {_stem(w) for w in _WORD.findall(a.lower()) if w not in _STOP}
+    wb = {_stem(w) for w in _WORD.findall(b.lower()) if w not in _STOP}
+    if not wa or not wb:
+        return False
+    shared = len(wa & wb)
+    return shared >= 2 and shared / min(len(wa), len(wb)) >= 0.4
+
+
+def _plain_note(note: str, titles: dict[str, str], own: str | None = None) -> str:
+    """Drop a leading "C3:" on a criterion's own note and name any other criterion by its title."""
+    s = note.strip()
+    if own:
+        s = re.sub(rf"^{re.escape(own)}\s*[:\-]\s*", "", s)
+    s = _KEY_RE.sub(lambda m: f"\u201c{titles[m.group(1)]}\u201d" if m.group(1) in titles else m.group(1), s)
+    return s[:1].upper() + s[1:] if s else s
+
+
 def _evidence_locations(ev: schemas.EvidenceOut, all_segments: dict[str, SegmentInfo]) -> list[ValidatedEvidence]:
     segs = [all_segments[s] for s in ev.segment_ids if s in all_segments]
     if not segs:
@@ -430,25 +470,44 @@ def _evidence_locations(ev: schemas.EvidenceOut, all_segments: dict[str, Segment
 
 def assemble(out: schemas.EvaluationOut, ctx: QuestionContext, all_segments: dict[str, SegmentInfo],
              review: list[str], provider: ModelProvider, model: str) -> ValidatedEvaluation:
+    """Combine the validated output into one evaluation.
+
+    Each note goes where the teacher acts on it: a note about one criterion stays on that criterion, and only
+    notes about the whole answer are kept for the question. Internal criterion keys ("C3") are never shown;
+    criterion titles are used instead."""
     specs = {c.key: c for c in ctx.criteria}
+    order = [k.key for k in ctx.criteria]
+    titles = {c.key: c.title for c in ctx.criteria}
+    notes: dict[str, list[str]] = {}
+    general: list[str] = []
+    for r in list(review) + list(out.review_reasons):
+        keys = _criterion_keys(r, specs)
+        if keys:
+            for k in keys:
+                notes.setdefault(k, []).append(_plain_note(r, titles, k))
+        else:
+            general.append(_plain_note(r, titles))
     crits: list[ValidatedCriterion] = []
-    reasons = list(review)
-    for c in sorted(out.criteria, key=lambda x: [k.key for k in ctx.criteria].index(x.criterion_key)):
+    for c in sorted(out.criteria, key=lambda x: order.index(x.criterion_key)):
         evidence: list[ValidatedEvidence] = []
         for ev in c.evidence:
             evidence.extend(_evidence_locations(ev, all_segments))
-        rr = c.review_reason
+        own = [c.review_reason] if c.review_reason else []
         needs = c.requires_review
         if c.status in ("satisfied", "partial") and not evidence:
             needs = True
-            rr = rr or "No located evidence for the awarded marks."
-            reasons.append(f"{c.criterion_key}: marks awarded without located evidence.")
+            own.append("Marks were given without located evidence in the answer.")
         if any(not e.verified for e in evidence):
             needs = True
-            rr = rr or "Quoted excerpt does not match the cited location."
-            reasons.append(f"{c.criterion_key}: quoted excerpt does not match the cited segments.")
-        if needs and c.review_reason and f"{c.criterion_key}: {c.review_reason}" not in reasons:
-            reasons.append(f"{c.criterion_key}: {c.review_reason}")
+            own.append("The quoted words do not match the cited place on the page.")
+        extra = notes.get(c.criterion_key, [])
+        if extra:
+            needs = True
+        # The model often repeats a criterion's note at question level in other words: the criterion's own
+        # note wins, and a repeat is used only when the criterion has no note of its own.
+        own = [_plain_note(x, titles, c.criterion_key) for x in own]
+        joined = _dedupe(own + [x for x in extra if not own or not any(_similar(x, o) for o in own)])
+        rr = " ".join(joined[:2]) if joined else None
         crits.append(ValidatedCriterion(spec=specs[c.criterion_key], status=c.status, marks=float(c.awarded_marks),
                                         reason=c.reason, partial_rule=c.partial_rule_applied, requires_review=needs,
                                         review_reason=rr, evidence=evidence))
@@ -456,11 +515,12 @@ def assemble(out: schemas.EvaluationOut, ctx: QuestionContext, all_segments: dic
                              marks=float(po.marks) if po.applied else 0.0, reason=po.reason)
             for po in out.penalties]
     score = compute_score([c.marks for c in crits], [p.marks for p in pens if p.applied], ctx.question_max)
+    crit_notes = [c.review_reason for c in crits if c.review_reason]
+    reasons = [r for r in general if not any(_similar(r, n) for n in crit_notes)]
     if out.unexpected_valid_approach:
         reasons.append("The student used an unexpected approach that may be valid.")
-    reasons.extend(out.review_reasons)
     if out.answer_state in ("unreadable", "ambiguous"):
-        reasons.append(f"Answer is {out.answer_state}.")
+        reasons.append(f"The answer is {out.answer_state}.")
     requires_review = bool(out.requires_review or reasons or any(c.requires_review for c in crits))
     return ValidatedEvaluation(
         answer_state=out.answer_state, criteria=crits, penalties=pens, score=score,
@@ -534,8 +594,9 @@ def evaluate_question(provider: ModelProvider, ctx: QuestionContext, answer_segm
         for a, b in zip(first.criteria, other.criteria):
             if abs(a.marks - b.marks) > 1e-9:
                 first.requires_review = True
-                first.review_reasons.append(
-                    f"{a.spec.key}: repeated evaluation disagreed ({fmt_marks(a.marks)} vs {fmt_marks(b.marks)}).")
+                note = (f"Two AI readings gave different marks ({fmt_marks(a.marks)} and {fmt_marks(b.marks)}); "
+                        "decide this one yourself.")
+                a.review_reason = f"{a.review_reason} {note}" if a.review_reason else note
                 a.requires_review = True
     first.review_reasons = _dedupe(first.review_reasons)
     return first
@@ -586,32 +647,145 @@ def parse_ocr(data: dict[str, Any], region_count: int) -> schemas.OcrOut:
     return out
 
 
+def normalize_question_number(label: str) -> str:
+    """'Q1(a)', 'Ans 1 a', '1.a' -> '1a'. Shared by the label detector and the model-output checks."""
+    s = str(label).strip().lower()
+    s = re.sub(r"^(q(uestion)?|ans(wer)?)\s*(no\.?)?\s*[\.:#\-]?\s*", "", s)
+    return re.sub(r"[\s\.\(\)\[\]:\-]", "", s)
+
+
 def build_identify_request(anon_code: str, questions: list[dict[str, str]], segments: list[SegmentInfo],
-                           heuristic: dict[str, list[str]]) -> ModelRequest:
+                           heuristic: dict[str, list[str]], repair_errors: list[str] | None = None) -> ModelRequest:
     qblock = "\n".join(f"- {q['number']}: {q['text'][:300]}" for q in questions)
     sblock = "\n".join(f"[{s.key}] (page {s.page_index + 1}) {(s.text or '[figure]')[:300]}" for s in segments)
     hblock = "\n".join(f"- {q}: {', '.join(keys[:6])}{' …' if len(keys) > 6 else ''}"
                        for q, keys in heuristic.items()) or "(no labels detected)"
+    repair = ""
+    if repair_errors:
+        repair = ("A previous response was rejected by the application for these reasons. Fix every one, and use "
+                  "only the segment ids and question numbers listed above:\n- " + "\n- ".join(repair_errors[:12]))
     return ModelRequest(
         task="identify_answers", system=prompt("system_reader"),
         parts=[ContentPart("text", render("identify_answers", questions_block=qblock, anon_code=anon_code,
-                                          segments_block=sblock, heuristic_block=hblock))],
-        schema=schemas.IDENTIFY_SCHEMA)
+                                          segments_block=sblock, heuristic_block=hblock, repair_note=repair))],
+        schema=schemas.IDENTIFY_SCHEMA,
+        payload={"question_numbers": [q["number"] for q in questions], "segment_ids": [s.key for s in segments],
+                 "heuristic": heuristic})
 
 
-def parse_identify(data: dict[str, Any], question_numbers: set[str], segment_keys: set[str]) -> schemas.IdentifyOut:
-    out = schemas.IdentifyOut.model_validate(data)
-    used: set[str] = set()
+@dataclass
+class IdentifyResult:
+    """A model's answer mapping after the application's checks. ``issues`` lists what was wrong with the raw
+    output and has been corrected; ``affected`` names the questions whose mapping those corrections touched."""
+    assignments: dict[str, list[str]]
+    confidence: dict[str, str]
+    notes: dict[str, str]
+    unassigned: list[str]
+    issues: list[str] = field(default_factory=list)
+    affected: set[str] = field(default_factory=set)
+    model: str = ""
+
+
+class IdentifyOutputError(Exception):
+    def __init__(self, errors: list[str]):
+        super().__init__("; ".join(errors[:3]))
+        self.errors = errors
+
+
+def _clean_id(value: Any) -> str:
+    return str(value).strip().strip("[]()<>'\"` ").strip()
+
+
+def check_identify(data: dict[str, Any], question_numbers: set[str], segment_keys: set[str]) -> IdentifyResult:
+    """Validate a model's mapping and correct what can be corrected without guessing.
+
+    Weaker (e.g. local) models drift in small ways: 'Q1(a)' instead of '1a', '[p3-s2]' instead of 'p3-s2', a
+    segment id that does not exist, one segment under two questions. Those are fixed or dropped here and
+    reported, so one slip does not discard an otherwise sound mapping. Output that is mostly wrong raises
+    ``IdentifyOutputError`` so the caller can ask the model to repair it."""
+    try:
+        out = schemas.IdentifyOut.model_validate(data)
+    except ValidationError as e:
+        msgs = [f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in e.errors()[:6]]
+        raise IdentifyOutputError(["Output does not match the schema: " + "; ".join(msgs)]) from None
+    by_norm = {normalize_question_number(q): q for q in question_numbers}
+    assignments: dict[str, list[str]] = {q: [] for q in question_numbers}
+    confidence: dict[str, str] = {q: "high" for q in question_numbers}
+    notes: dict[str, str] = {}
+    issues: list[str] = []
+    affected: set[str] = set()
+    owner: dict[str, str] = {}
+    refs = bad_refs = 0
     for a in out.assignments:
-        if a.question_number not in question_numbers:
-            raise ModelOutputError(f"Unknown question number {a.question_number}.")
-        for k in a.segment_ids:
+        q = by_norm.get(normalize_question_number(a.question_number))
+        ids = [_clean_id(k) for k in a.segment_ids]
+        refs += len(ids) or 1
+        if q is None:
+            bad_refs += len(ids) or 1
+            issues.append(f"Question '{a.question_number}' is not on this paper; its {len(ids)} segment(s) were "
+                          "left unassigned.")
+            continue
+        confidence[q] = a.confidence
+        if a.note:
+            notes[q] = a.note[:300]
+        for k in ids:
             if k not in segment_keys:
-                raise ModelOutputError(f"Unknown segment id {k}.")
-            if k in used:
-                raise ModelOutputError(f"Segment {k} assigned twice.")
-            used.add(k)
-    return out
+                bad_refs += 1
+                affected.add(q)
+                issues.append(f"Segment id '{k}' (question {q}) does not exist and was ignored.")
+            elif k in owner and owner[k] != q:
+                bad_refs += 1
+                affected.update({q, owner[k]})
+                issues.append(f"Segment {k} was given to both {owner[k]} and {q}; it was kept under {owner[k]}.")
+            elif k not in owner:
+                owner[k] = q
+                assignments[q].append(k)
+    unassigned = [k for k in (_clean_id(x) for x in out.unassigned_segment_ids) if k in segment_keys
+                  and k not in owner]
+    if refs and bad_refs / refs > 0.2:
+        raise IdentifyOutputError(issues + [f"{bad_refs} of {refs} references were invalid."])
+    if segment_keys and not owner:
+        raise IdentifyOutputError(["No segment was assigned to any question."])
+    for q in affected:
+        confidence[q] = "low"
+        notes[q] = (notes.get(q, "") + " The model's mapping for this answer needed correcting; check it.").strip()
+    return IdentifyResult(assignments, confidence, notes, unassigned, issues, affected)
+
+
+def identify_answers(provider: ModelProvider, anon_code: str, questions: list[dict[str, str]],
+                     segments: list[SegmentInfo], heuristic: dict[str, list[str]]) -> IdentifyResult:
+    """Ask the model for the answer mapping, re-validate it, and ask for a repair when it is unusable.
+
+    Raises ``ModelOutputError`` when no usable mapping comes back after the repair attempts; refusals and
+    transient/permanent provider errors propagate so the caller can decide what happens next."""
+    numbers = {q["number"] for q in questions}
+    keys = {s.key for s in segments}
+    repair: list[str] | None = None
+    last = ""
+    for _attempt in range(settings.model_repair_attempts + 1):
+        req = build_identify_request(anon_code, questions, segments, heuristic, repair)
+        try:
+            resp = provider.generate(req)
+        except ModelOutputError as e:
+            repair, last = [str(e) + " Return one complete JSON object that follows the schema."], str(e)
+            continue
+        try:
+            result = check_identify(resp.data, numbers, keys)
+        except IdentifyOutputError as e:
+            log.info("identification output rejected (%d problems)", len(e.errors))
+            repair, last = e.errors, "; ".join(e.errors[:3])
+            continue
+        result.model = resp.model
+        return result
+    raise ModelOutputError(f"no usable answer mapping after {settings.model_repair_attempts + 1} attempts ({last})")
+
+
+def build_marking_scheme_request(scheme_text: str, questions: str) -> ModelRequest:
+    return ModelRequest(
+        task="parse_marking_scheme", system=prompt("system_scheme_reader"),
+        parts=[ContentPart("text", render("parse_marking_scheme", scheme_text=scheme_text[:60000],
+                                          questions=questions[:20000]))],
+        schema=schemas.MARKING_SCHEME_SCHEMA)
 
 
 def build_question_paper_request(paper_text: str) -> ModelRequest:

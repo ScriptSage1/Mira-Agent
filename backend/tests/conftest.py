@@ -53,9 +53,20 @@ class ScriptedProvider:
     def generate(self, request: ModelRequest) -> ModelResponse:
         self.calls.append(request)
         h = self.handlers.get(request.task)
+        if h is None and request.task == "identify_answers":
+            h = follow_labels  # a model that agrees with the student's own labels
         if h is None:
             raise PermanentModelError(f"no handler for {request.task}")
         return ModelResponse(h(request), self.name, self.model)
+
+
+def follow_labels(req: ModelRequest) -> dict[str, Any]:
+    """identify_answers handler that returns the label detector's mapping, as a model that agrees would."""
+    heur = req.payload["heuristic"]
+    used = {k for keys in heur.values() for k in keys}
+    return {"assignments": [{"question_number": q, "segment_ids": keys, "confidence": "high", "note": ""}
+                            for q, keys in heur.items() if keys],
+            "unassigned_segment_ids": [k for k in req.payload["segment_ids"] if k not in used], "notes": ""}
 
 
 def keyword_evaluator(keywords: dict[str, tuple[str, str]] | None = None):
