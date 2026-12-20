@@ -20,7 +20,7 @@ export function fmt(n: number | null | undefined, digits = 2): string {
 
 export function fmtDate(s: string | null | undefined): string {
   if (!s) return "–";
-  const d = new Date(s);
+  const d = new Date(/^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(s) ? s + "Z" : s);
   return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
@@ -242,21 +242,28 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
+  const generation = useRef(0);
   const loaderRef = useRef(loader);
   loaderRef.current = loader;
   const reload = useCallback(async () => {
+    const request = ++generation.current;
     setLoading(true);
     try {
-      setData(await loaderRef.current());
+      const value = await loaderRef.current();
+      if (generation.current !== request) return;
+      setData(value);
       setError(null);
     } catch (e) {
-      setError(e);
+      if (generation.current === request) setError(e);
     } finally {
-      setLoading(false);
+      if (generation.current === request) setLoading(false);
     }
   }, []);
   useEffect(() => {
+    setData(null);
+    setError(null);
     reload();
+    return () => { generation.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   return { data, setData, error, loading, reload };

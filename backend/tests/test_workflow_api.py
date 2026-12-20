@@ -79,6 +79,46 @@ def upload_scripts(client, exam_id):
     return {s["original_filename"]: s for s in client.get(f"/api/exams/{exam_id}/submissions").json()}
 
 
+def review_flags(client, sid):
+    questions = client.get(f"/api/submissions/{sid}/evaluation").json()["questions"]
+    for q in questions:
+        if q["requires_review"] or q["is_mock"] or q["failed"]:
+            assert client.patch(f"/api/question-evaluations/{q['id']}", json={"reviewed": True}).status_code == 200
+
+
+def test_scan_preview_warns_on_image_only_files(client):
+    register_teacher(client)
+    exam = setup_exam(client)
+    image, _ = sd.scanned_script("22CS001", "Aarav", sd.STRONG, ORDER)
+    result = client.post(f"/api/exams/{exam}/submissions",
+                         files={"files": ("22CS001.pdf", image, "application/pdf")}).json()["results"][0]
+    assert result["ok"] and any(f["code"] == "scan_preview" for f in result["flags"])
+
+
+def test_offline_review_guards(client):
+    register_teacher(client)
+    exam = setup_exam(client)
+    sid = upload_scripts(client, exam)["22CS001_answers.pdf"]["id"]
+    client.post(f"/api/exams/{exam}/evaluate", json={"submission_ids": [sid]})
+    drain()
+    assert client.post(f"/api/submissions/{sid}/approve").status_code == 409
+    bulk = client.post(f"/api/exams/{exam}/approve", json={"submission_ids": [sid]}).json()
+    assert bulk["approved"] == 0 and bulk["errors"]
+    assert all(not q["reviewed"] for q in client.get(f"/api/submissions/{sid}/evaluation").json()["questions"])
+    review_flags(client, sid)
+    assert client.post(f"/api/submissions/{sid}/approve").status_code == 200
+    assert client.post(f"/api/exams/{exam}/publish", json={}).json()["published"] == 1
+    assert client.get("/api/dashboard/activity").json()[0]["exam_id"] == exam
+    client.post("/api/auth/logout")
+    register_teacher(client, "other@example.edu")
+    assert client.get("/api/dashboard/activity").json() == []
+    client.post("/api/auth/logout")
+    client.post("/api/auth/login", json={"email": sd.STUDENTS[0][2], "password": "student-pass-0"})
+    result = client.get("/api/student/results").json()[0]
+    detail = client.get(f"/api/student/results/{result['id']}")
+    assert detail.status_code == 200 and "[DEMO:" not in detail.text
+
+
 def test_full_workflow(client, scripted):
     scripted({"evaluate_question": keyword_evaluator({"C1": ("LIFO", "satisfied"), "C2": ("FIFO", "partial"),
                                                       "C3": ("printer", "satisfied")}),
@@ -143,6 +183,7 @@ def test_full_workflow(client, scripted):
 
     # approve + publish
     for name in ("22CS001_answers.pdf", "22CS002.pdf", "unknown_student.pdf"):
+        review_flags(client, subs[name]["id"])
         assert client.post(f"/api/submissions/{subs[name]['id']}/approve").status_code == 200
     # approved scripts are locked
     assert client.patch(f"/api/criterion-evaluations/{c2['id']}", json={"marks": 1}).status_code == 409
@@ -216,6 +257,7 @@ def test_rubric_change_marks_evaluations_stale_and_reevaluates_selectively(clien
     drain()
     assert len(prov.calls) - calls_before == 1  # only question 4 was re-evaluated
     assert client.get(f"/api/exams/{exam_id}").json()["stale_evaluations"] == 0
+    review_flags(client, sid)
     assert client.post(f"/api/submissions/{sid}/approve").status_code == 200
 
 

@@ -55,8 +55,10 @@ export default function ExamPage() {
           <Tab value="processing" label="Processing" href={`${base}/processing`}
             endContent={s.jobs_failed ? <span className="count error-text">{s.jobs_failed} failed</span> : undefined} />
           <Tab value="calibration" label="Calibration" href={`${base}/calibration`} />
-          <Tab value="publish" label="Publish" href={`${base}/publish`} endContent={toReview ? <span className="count">{toReview} to review</span> : undefined} />
+          <Tab value="review" label="Review" href={`${base}/review`} endContent={toReview ? <b className="count">{toReview}</b> : undefined} />
+          <Tab value="publish" label="Publish" href={`${base}/publish`} />
           <Tab value="audit" label="Audit log" href={`${base}/audit`} />
+          <Tab value="settings" label="Settings" href={`${base}/settings`} />
         </TabList>
       </div>
       <Routes>
@@ -66,6 +68,8 @@ export default function ExamPage() {
         <Route path="scripts" element={<Scripts exam={exam} reload={reload} />} />
         <Route path="processing" element={<Processing exam={exam} reload={reload} />} />
         <Route path="calibration" element={<Calibration exam={exam} reload={reload} />} />
+        <Route path="settings" element={<Retention exam={exam} reload={reload} />} />
+        <Route path="review" element={<Publish key="review" review exam={exam} reload={reload} />} />
         <Route path="publish" element={<Publish exam={exam} reload={reload} />} />
         <Route path="audit" element={<Audit exam={exam} reload={reload} />} />
       </Routes>
@@ -85,18 +89,12 @@ function Overview({ exam, reload }: ExamTabProps) {
     ["Upload answer scripts", s.uploaded > 0, "scripts", "Upload"],
     ["Calibrate on a few scripts (recommended)", false, "calibration", "Calibrate"],
     ["Evaluate all scripts", s.uploaded > 0 && s.pending === 0 && s.processing === 0 && s.evaluated + s.needs_review + s.approved + s.published > 0, "scripts", "Evaluate"],
-    ["Review and approve every script", s.uploaded > 0 && s.approved + s.published === s.uploaded, "publish", "Review"],
+    ["Review and approve every script", s.uploaded > 0 && s.approved + s.published === s.uploaded, "review", "Review"],
     ["Publish results to students", s.published > 0, "publish", "Publish"],
   ];
   const next = steps.findIndex(([, done], i) => !done && i !== 3);
   return (
     <div className="stack">
-      {config?.demo_mode ? (
-        <Notice tone="warning">
-          Demo mode. No AI model is configured (MODEL_PROVIDER=mock). Suggested marks come from keyword overlap with the rubric,
-          are labelled demo and are always flagged for review. Configure a model provider for real evaluation.
-        </Notice>
-      ) : null}
       {exam.stale_evaluations ? (
         <Notice tone="error" action={<Btn size="sm" disabled={busy} onClick={() => run(async () => { await post(`/exams/${exam.id}/reevaluate-stale`); await reload(); })}>Re-evaluate affected questions</Btn>}>
           The rubric changed after {exam.stale_evaluations} question evaluation(s) in {exam.stale_scripts} script(s) were produced. Those marks are out of date.
@@ -127,7 +125,7 @@ function Overview({ exam, reload }: ExamTabProps) {
           <div className="card-head"><h2>How marks are made</h2></div>
           <div className="stack tight">
             {config && !config.demo_mode ? <p>Evaluations use <b>{config.model}</b> through {config.provider}.</p> : null}
-            <p className="muted">Every mark is a suggestion until you approve it. The model marks only against the rubric's criteria, and each mark points to the place in the answer it came from.</p>
+            <p className="muted">Every mark is a suggestion until you approve it. Check each suggestion against the rubric and the highlighted answer. Confirm every flagged question before approval.</p>
             <p className="muted">Nothing reaches a student until you approve the script and publish the results.</p>
           </div>
         </div>
@@ -136,18 +134,22 @@ function Overview({ exam, reload }: ExamTabProps) {
   );
 }
 
-function Publish({ exam, reload }: ExamTabProps) {
+function Publish({ exam, reload, review = false }: ExamTabProps & { review?: boolean }) {
   const { busy, error, run } = useAction();
-  const { data: subs, reload: reloadSubs } = useLoad(() => get<Submission[]>(`/exams/${exam.id}/submissions`), [exam.id]);
+  const { data: subs, error: loadError, reload: reloadSubs } = useLoad(() => get<Submission[]>(`/exams/${exam.id}/submissions`), [exam.id]);
   const nav = useNavigate();
   const approved = subs?.filter((s) => s.status === "approved") ?? [];
   const toReview = subs?.filter((s) => s.status === "evaluated" || s.status === "needs_review") ?? [];
   const published = subs?.filter((s) => s.status === "published") ?? [];
   const [result, setResult] = useState<string | null>(null);
+  if (!subs) return loadError ? <ErrorBanner error={loadError} /> : <p className="loading-line" role="status">Loading scripts…</p>;
   return (
     <div className="stack">
-      <ErrorBanner error={error} />
+      <ErrorBanner error={error || loadError} />
       {result ? <Notice tone="success">{result}</Notice> : null}
+      {review ? <>
+      <nav className="row wrap"><p className="muted">Check flagged questions before approving each script.</p>
+        <Link className="btn small" to={`/exams/${exam.id}/publish`}>Approved ({approved.length}) → Publish</Link></nav>
       <div className="card flush">
         <div className="card-head"><h2>Waiting for review</h2><span className="aside">{toReview.length}</span></div>
         {toReview.length === 0 ? <div className="empty">Nothing waiting for review.</div> : (
@@ -168,14 +170,17 @@ function Publish({ exam, reload }: ExamTabProps) {
           </table>
         )}
       </div>
+      </> : <>
+      {toReview.length > 0 && <Link to={`/exams/${exam.id}/review`}>{toReview.length} still awaiting review →</Link>}
       <div className="card">
         <div className="card-head">
           <h2>Approved, not yet published</h2><span className="aside">{approved.length}</span>
           <div className="spacer" />
           <Btn variant="primary" disabled={busy || approved.length === 0}
             onClick={() => run(async () => {
-              const r = await post<{ published: number; skipped: { submission_id: string; reason: string }[] }>(`/exams/${exam.id}/publish`, {});
-              setResult(`Published ${r.published} result(s).` + (r.skipped.length ? ` Skipped ${r.skipped.length}: ${[...new Set(r.skipped.map((x) => x.reason))].join("; ")}.` : ""));
+              if (!window.confirm(`Release ${approved.length} approved result(s) to linked students?`)) return;
+              const r = await post<{ published: number; skipped: { submission_id: string; reason: string }[] }>(`/exams/${exam.id}/publish`, { submission_ids: approved.map(s => s.id) });
+              setResult(`Published ${r.published} result${r.published === 1 ? "" : "s"}.` + (r.skipped.length ? ` Skipped ${r.skipped.length}: ${[...new Set(r.skipped.map((x) => x.reason))].join("; ")}.` : ""));
               await Promise.all([reload(), reloadSubs()]);
             })}>
             Publish approved results
@@ -211,7 +216,7 @@ function Publish({ exam, reload }: ExamTabProps) {
         </div>
         <p className="muted">{exam.published_at ? `Last published ${fmtDate(exam.published_at)}.` : "Nothing published yet."}</p>
       </div>
-      <Retention exam={exam} reload={reload} />
+      </>}
     </div>
   );
 }
@@ -250,6 +255,7 @@ function Audit({ exam }: ExamTabProps) {
   return (
     <div className="card flush">
       <ErrorBanner error={error} />
+      {!error && !data && <p role="status" className="loading-line">Loading activity…</p>}
       <table className="data">
         <thead><tr><th>When</th><th>Who</th><th>Action</th><th>Details</th></tr></thead>
         <tbody>

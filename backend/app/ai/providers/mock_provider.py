@@ -101,7 +101,7 @@ class MockProvider:
             "answer_state": state,
             "criteria": crit_out,
             "penalties": penalties,
-            "overall_feedback": DEMO_PREFIX + "Configure a model provider for real evaluation.",
+            "overall_feedback": DEMO_PREFIX + "Teacher review required.",
             "unexpected_valid_approach": False,
             "requires_review": True,
             "review_reasons": ["Demo mode: this proposal was produced by keyword matching, not an AI model."],

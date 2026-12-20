@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ..feedback import public_feedback
+
 from typing import Any
 
 from ..models import (
@@ -75,7 +77,7 @@ def criterion_eval_out(c: CriterionEvaluation) -> dict[str, Any]:
         "max_marks": c.max_marks,
         "ai": {"status": c.ai_status, "marks": c.ai_marks, "reason": c.ai_reason, "partial_rule": c.ai_partial_rule,
                "requires_review": c.ai_requires_review, "review_reason": c.ai_review_reason},
-        "final": {"status": c.final_status, "marks": c.final_marks, "reason": c.final_reason},
+        "final": {"status": c.final_status, "marks": c.final_marks, "reason": public_feedback(c.final_reason)},
         "teacher_comment": c.teacher_comment, "overridden": c.overridden,
         "overridden_at": c.overridden_at.isoformat() if c.overridden_at else None,
         "evidence": [{"id": e.id, "page_index": e.page_index, "x": e.x, "y": e.y, "w": e.w, "h": e.h,
@@ -89,7 +91,7 @@ def question_eval_out(qe: QuestionEvaluation, current_hash: str | None) -> dict[
         "id": qe.id, "question_id": qe.question_id, "question_number": qe.question.number,
         "question_text": qe.question.text, "max_marks": qe.max_marks, "answer_state": qe.answer_state,
         "provider": qe.provider, "model": qe.model, "is_mock": qe.is_mock, "ai_score": qe.ai_score,
-        "final_score": qe.final_score, "ai_feedback": qe.ai_feedback, "final_feedback": qe.final_feedback,
+        "final_score": qe.final_score, "ai_feedback": qe.ai_feedback, "final_feedback": public_feedback(qe.final_feedback),
         "teacher_note": qe.teacher_note, "requires_review": qe.requires_review, "review_reasons": qe.review_reasons,
         "teacher_edited": qe.teacher_edited, "reviewed": qe.reviewed,
         "stale": current_hash is not None and qe.rubric_hash != current_hash,

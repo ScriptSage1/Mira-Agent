@@ -20,6 +20,7 @@ export default function Processing({ exam, reload }: ExamTabProps) {
   const [logs, setLogs] = useState<{ job: Job; rows: { at: string; level: string; message: string }[] } | null>(null);
   const s = exam.stats;
   const refresh = async () => { await Promise.all([jobs.reload(), reload()]); };
+  if (!jobs.data) return jobs.error ? <ErrorBanner error={jobs.error} /> : <p className="loading-line" role="status">Loading jobs…</p>;
   return (
     <div className="stack">
       <ErrorBanner error={error || jobs.error} />

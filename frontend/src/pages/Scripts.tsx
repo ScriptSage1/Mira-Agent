@@ -7,7 +7,7 @@ import { Btn, Check, Choice, ErrorBanner, FileButton, FlagList, Icon, Modal, Not
 import type { StudentRef, Submission, SubmissionDetail } from "../types";
 import type { ExamTabProps } from "./ExamPage";
 
-interface UploadResult { filename: string; ok: boolean; submission_id: string | null; student_roll: string | null; message: string }
+interface UploadResult { flags?: { code: string; message: string }[]; filename: string; ok: boolean; submission_id: string | null; student_roll: string | null; message: string }
 
 const FILTERS = [
   { value: "", label: "All scripts" },
@@ -23,7 +23,7 @@ const FILTERS = [
 export default function Scripts({ exam, reload }: ExamTabProps) {
   const { config } = useAuth();
   const nav = useNavigate();
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState(() => new URLSearchParams(window.location.search).get("filter") === "attention" ? "attention" : "");
   const [query, setQuery] = useState("");
   const subsQ = useLoad(() => get<Submission[]>(`/exams/${exam.id}/submissions`), [exam.id]);
   const roster = useLoad(() => get<StudentRef[]>(`/exams/${exam.id}/students`), [exam.id]);
@@ -62,6 +62,7 @@ export default function Scripts({ exam, reload }: ExamTabProps) {
   const notStarted = subs.filter((s) => s.status === "uploaded").length;
   const reviewable = shown.filter((s) => selected.has(s.id) && (s.status === "evaluated" || s.status === "needs_review"));
   const linked = new Map(subs.filter((s) => s.student).map((s) => [s.student!.id, s.anon_code]));
+  if (!subsQ.data) return subsQ.error ? <ErrorBanner error={subsQ.error} /> : <p className="loading-line" role="status">Loading scripts…</p>;
   const allShown = shown.length > 0 && shown.every((s) => selected.has(s.id));
 
   return (
@@ -88,13 +89,13 @@ export default function Scripts({ exam, reload }: ExamTabProps) {
           <div className="card-head"><h2>Evaluate</h2></div>
           <div className="stack">
             {!exam.validation.ready ? <Notice tone="error">Complete the questions and rubric before evaluating.</Notice> : null}
-            {config?.demo_mode ? <Notice tone="warning">Demo mode: results will be keyword heuristics, not AI evaluations.</Notice> : null}
+            {config?.demo_mode ? <Notice tone="warning">Use PDFs with selectable text for the offline demo. Handwritten scans need a vision provider or OCR.</Notice> : null}
             <p><span className="num"><b>{notStarted}</b></span> script{notStarted === 1 ? "" : "s"} not yet processed.</p>
             <p className="muted">Each script is checked (readability, rotation, blank pages), answers are matched to questions, then each question is marked against its rubric. Try a small calibration sample first and compare it with your own marks.</p>
             <div className="row wrap">
               <Btn variant="primary" disabled={busy || !exam.validation.ready || notStarted === 0} onClick={() => run(async () => {
                 const r = await post<{ queued: number; skipped: number }>(`/exams/${exam.id}/evaluate`, {});
-                setMsg(`Queued ${r.queued} script(s) for evaluation.`);
+                setMsg(`Queued ${r.queued} script${r.queued === 1 ? "" : "s"} for evaluation.`);
                 await refresh();
               })}>{`Evaluate ${notStarted} new script${notStarted === 1 ? "" : "s"}`}</Btn>
               <Btn disabled={busy} onClick={() => run(async () => {
@@ -114,7 +115,7 @@ export default function Scripts({ exam, reload }: ExamTabProps) {
                 <tr key={i}>
                   <td style={{ width: 28 }}>{r.ok ? <Icon icon={"success" as never} size="sm" color="success" label="Uploaded" /> : <Icon icon={"error" as never} size="sm" color="error" label="Failed" />}</td>
                   <td className="small">{r.filename}</td>
-                  <td className="small">{r.ok ? (r.student_roll ? `Linked to ${r.student_roll}` : <span className="warn-text">No student match: link it in the list</span>) : <span className="error-text">{r.message}</span>}</td>
+                  <td className="small">{r.ok ? (r.student_roll ? `Linked to ${r.student_roll}` : <span className="warn-text">No student match: link it in the list</span>) : <span className="error-text">{r.message}</span>}{r.flags?.filter(f => f.code === "scan_preview").map(f => <p className="warn-text" key={f.code}>{f.message}</p>)}</td>
                 </tr>
               ))}
             </tbody>
@@ -138,7 +139,7 @@ export default function Scripts({ exam, reload }: ExamTabProps) {
                 setSelected(new Set());
                 await refresh();
               })}>Evaluate as calibration sample</Btn>
-              <Btn size="sm" disabled={busy || reviewable.length === 0} onClick={() => window.confirm(`Approve ${reviewable.length} script(s) without opening them? Flagged scripts should be reviewed individually.`) && run(async () => {
+              <Btn size="sm" disabled={busy || reviewable.length === 0} onClick={() => window.confirm(`Approve ${reviewable.length} script(s) with completed reviews? Scripts with outstanding flags will be skipped.`) && run(async () => {
                 const r = await post<{ approved: number; errors: { anon_code: string; error: string }[] }>(`/exams/${exam.id}/approve`, { submission_ids: reviewable.map((s) => s.id) });
                 setMsg(`Approved ${r.approved}.` + r.errors.map((e) => ` ${e.anon_code}: ${e.error}`).join(""));
                 setSelected(new Set());

@@ -8,6 +8,7 @@ import type { ExamTabProps } from "./ExamPage";
 interface Stats { n: number; mean_ai?: number; mean_teacher?: number; bias?: number; mae?: number; exact_agreement?: number }
 interface CritRow extends Stats { criterion_id: string; question: string; key: string; title: string; max_marks: number; summary: string; override_rate?: number }
 interface Report {
+  timing: { scripts: number; mean_seconds: number | null; reported_usd: number | null; priced: number };
   calibration_scripts: { id: string; anon_code: string; status: Submission["status"]; blind_marks_entered: number }[];
   blind: { overall: Stats; criteria: CritRow[]; largest_disagreements: { submission_id: string; anon_code: string; question: string; criterion: string; ai: number; teacher: number; ai_reason: string }[] };
   review: { overall: Stats; criteria: CritRow[] };
@@ -19,8 +20,18 @@ export default function Calibration({ exam }: ExamTabProps) {
   const rep = useLoad(() => get<Report>(`/exams/${exam.id}/calibration`), [exam.id]);
   const [marking, setMarking] = useState<string | null>(null);
   const r = rep.data;
+  if (!r) return rep.error ? <ErrorBanner error={rep.error} /> : <p className="loading-line" role="status">Loading comparisons…</p>;
+  const compared = r.review.criteria.reduce((n, row) => n + row.n, 0);
+  const changes = r.review.criteria.reduce((n, row) => n + row.n * (row.override_rate ?? 0), 0);
   return (
     <div className="stack">
+      <dl className="desk-metrics">
+        <section><dt>Blind agreement</dt><dd>{r.blind.overall.n ? fmt((r.blind.overall.exact_agreement ?? 0) * 100, 1) + "%" : "—"}</dd></section>
+        <section><dt>Marks changed in review</dt><dd>{compared ? fmt(changes / compared * 100, 1) + "%" : "—"}</dd></section>
+        <section><dt>Worker time / script</dt><dd>{r.timing.mean_seconds === null ? "—" : r.timing.mean_seconds.toFixed(1) + " s"}</dd></section>
+        <section><dt>Reported grading cost / script</dt><dd>{r.timing.reported_usd === null ? "N/A" : "$" + r.timing.reported_usd.toFixed(4)}</dd></section>
+      </dl>
+      <p className="muted">Time sums successful jobs across {r.timing.scripts} scripts, including reruns. Cost covers only current question responses with reported prices ({r.timing.priced} scripts). It excludes OCR, retries and other calls.</p>
       <ErrorBanner error={rep.error} />
       <div className="split">
         <div className="card flush">
@@ -44,7 +55,7 @@ export default function Calibration({ exam }: ExamTabProps) {
           <div className="card-head"><h2>How calibration works</h2></div>
           <ol className="steps">
             <li><span className="mark">1</span><span className="label">On the Scripts tab, select a few representative scripts and choose Evaluate as calibration sample.</span></li>
-            <li><span className="mark">2</span><span className="label">Enter your own marks for those scripts here without looking at the AI's marks.</span></li>
+            <li><span className="mark">2</span><span className="label">Enter your own marks for those scripts here without looking at the proposed marks.</span></li>
             <li><span className="mark">3</span><span className="label">Compare per criterion. Tighten the rubric wording where the two disagree, then evaluate the rest.</span></li>
           </ol>
           {r?.includes_demo_evaluations ? <Notice tone="warning">Some of these evaluations come from demo mode (keyword heuristic). Agreement figures for them say nothing about a real AI model.</Notice> : null}
@@ -52,12 +63,12 @@ export default function Calibration({ exam }: ExamTabProps) {
       </div>
       {r ? (
         <>
-          <ReportTable title="AI against your blind marks" overall={r.blind.overall} rows={r.blind.criteria} note={r.note} />
+          <ReportTable title="Suggestions against your blind marks" overall={r.blind.overall} rows={r.blind.criteria} note={r.note} />
           {r.blind.largest_disagreements.length ? (
             <div className="card flush">
               <div className="card-head"><h2>Largest disagreements</h2></div>
               <table className="data">
-                <thead><tr><th>Script</th><th>Criterion</th><th className="right">AI</th><th className="right">You</th><th>AI reason</th></tr></thead>
+                <thead><tr><th>Script</th><th>Criterion</th><th className="right">Suggested</th><th className="right">You</th><th>Reason</th></tr></thead>
                 <tbody>
                   {r.blind.largest_disagreements.map((d, i) => (
                     <tr key={i}>
@@ -72,7 +83,7 @@ export default function Calibration({ exam }: ExamTabProps) {
               </table>
             </div>
           ) : null}
-          <ReportTable title="AI against final marks after your review (all reviewed scripts)" overall={r.review.overall} rows={r.review.criteria} withOverride />
+          <ReportTable title="Suggestions against final marks after your review (all reviewed scripts)" overall={r.review.overall} rows={r.review.criteria} withOverride />
         </>
       ) : null}
       {marking ? <BlindMarking sid={marking} onClose={() => { setMarking(null); rep.reload(); }} /> : null}
@@ -88,12 +99,12 @@ function ReportTable({ title, overall, rows, note, withOverride }: { title: stri
         <>
           <div className="summary" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))", borderBottom: "1px solid var(--color-border)" }}>
             <div><span className="v">{overall.n}</span><span className="l">Criterion marks compared</span></div>
-            <div><span className="v">{fmt(overall.bias)}</span><span className="l">Mean difference, AI minus you</span></div>
+            <div><span className="v">{fmt(overall.bias)}</span><span className="l">Mean difference, suggested minus yours</span></div>
             <div><span className="v">{fmt(overall.mae)}</span><span className="l">Mean absolute difference</span></div>
             <div className="key"><span className="v">{fmt((overall.exact_agreement ?? 0) * 100, 0)}%</span><span className="l">Exact agreement</span></div>
           </div>
           <table className="data">
-            <thead><tr><th>Criterion</th><th className="right">n</th><th className="right">AI mean</th><th className="right">Your mean</th><th className="right">Abs. difference</th><th className="right">Agree</th>{withOverride ? <th className="right">Changed</th> : null}<th>Reading</th></tr></thead>
+            <thead><tr><th>Criterion</th><th className="right">n</th><th className="right">Suggested mean</th><th className="right">Your mean</th><th className="right">Abs. difference</th><th className="right">Agree</th>{withOverride ? <th className="right">Changed</th> : null}<th>Reading</th></tr></thead>
             <tbody>
               {rows.map((c) => (
                 <tr key={c.criterion_id}>
@@ -130,7 +141,7 @@ function BlindMarking({ sid, onClose }: { sid: string; onClose: () => void }) {
   return (
     <Modal title={data ? `Blind marks for ${data.submission.anon_code}` : "Blind marks"} onClose={onClose} width={640}>
       <ErrorBanner error={error || e2} />
-      <p className="muted">Read the script (<a href={`/api/submissions/${sid}/original.pdf`} target="_blank" rel="noreferrer">open the original PDF</a>) and mark each criterion. The AI's marks are hidden here on purpose.</p>
+      <p className="muted">Read the script (<a href={`/api/submissions/${sid}/original.pdf`} target="_blank" rel="noreferrer">open the original PDF</a>) and mark each criterion. Suggested marks are hidden here on purpose.</p>
       <div>
         {data?.questions.map((q) => (
           <div key={q.question_id} className="crit">

@@ -15,6 +15,8 @@ export interface ViewerProps {
   selectedSegments?: Set<string>;
   onSegmentClick?: (s: Segment, e: React.MouseEvent) => void;
   excludedPages?: Set<number>;
+  scale?: number;
+  showNotes?: boolean;
   zoom?: number; // page width in px
   // Page sizes, so each page keeps its space while its image loads.
   pageSizes?: { width: number; height: number; rotation_correction?: number }[];
@@ -35,19 +37,19 @@ export default function PageViewer(p: ViewerProps) {
     if (!p.activeCriterionId || !p.boxes) return;
     const b = p.boxes.find((x) => x.criterion_evaluation_id === p.activeCriterionId);
     if (!b) return;
-    const el = document.getElementById(`box-${b.criterion_evaluation_id}-${b.page_index}-${b.x.toFixed(4)}`);
+    const el = document.getElementById(`box-${b.criterion_evaluation_id}-${b.page_index}-${b.evidence_id ?? b.x + "-" + b.y}`);
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [p.activeCriterionId, p.boxes]);
 
   const pages = Array.from({ length: p.pageCount }, (_, i) => i);
-  const hasNotes = !!p.boxes?.some((b) => b.note);
+  const hasNotes = p.showNotes !== false && !!p.boxes?.some((b) => b.note);
   return (
     <div>
       {pages.map((i) => (
         <div key={i} className={hasNotes ? "viewer-row" : undefined}>
         <div
           className="viewer-page"
-          style={{ width: p.zoom ?? 760, maxWidth: "100%", opacity: p.excludedPages?.has(i) ? 0.45 : 1 }}
+          style={{ width: p.scale ? `${p.scale}%` : p.zoom ?? 760, maxWidth: p.scale ? "none" : "100%", opacity: p.excludedPages?.has(i) ? 0.45 : 1 }}
           ref={(el) => {
             refs.current[i] = el;
           }}
@@ -83,11 +85,11 @@ export default function PageViewer(p: ViewerProps) {
               return (
                 <div
                   key={`${b.criterion_evaluation_id}-${b.x}-${b.y}`}
-                  id={`box-${b.criterion_evaluation_id}-${b.page_index}-${b.x.toFixed(4)}`}
+                  id={`box-${b.criterion_evaluation_id}-${b.page_index}-${b.evidence_id ?? b.x + "-" + b.y}`}
                   className={`box ${active ? "active" : ""} ${dim ? "dim" : ""}`}
                   style={{ ...pos(b), borderColor: b.color }}
                   onClick={() => p.onBoxClick?.(b)}
-                  title={b.note ? undefined : `${b.marker}, ${b.status}`}
+                  title={b.note && hasNotes ? undefined : `${b.marker}, ${b.status}`}
                 >
                   {hasNotes ? null : <span className="tag" style={{ background: b.color }}>{b.marker}</span>}
                 </div>

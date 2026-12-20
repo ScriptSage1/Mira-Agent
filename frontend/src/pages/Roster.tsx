@@ -10,6 +10,7 @@ export default function Roster({ exam, reload }: ExamTabProps) {
   const [importMsg, setImportMsg] = useState<{ enrolled: number; accounts_created: number; errors: string[] } | null>(null);
   const [f, setF] = useState({ roll_number: "", name: "", email: "", password: "" });
   const refresh = async () => { await Promise.all([reloadList(), reload()]); };
+  if (!data) return error ? <ErrorBanner error={error} /> : <p className="loading-line" role="status">Loading students…</p>;
   return (
     <div className="stack">
       <ErrorBanner error={error || actErr} />

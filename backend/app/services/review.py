@@ -123,6 +123,8 @@ def update_question(db: Session, sub: Submission, qe: QuestionEvaluation, user: 
         qe.teacher_note = str(data["teacher_note"])
     if data.get("reviewed") is not None:
         qe.reviewed = bool(data["reviewed"])
+        audit(db, user_id=user.id, action="question.review" if qe.reviewed else "question.unreview",
+              entity_type="question_evaluation", entity_id=qe.id, exam_id=sub.exam_id, submission_id=sub.id)
 
 
 def approve(db: Session, sub: Submission, user: User) -> None:
@@ -141,8 +143,11 @@ def approve(db: Session, sub: Submission, user: User) -> None:
     if stale:
         raise HTTPException(409, f"The rubric for questions {', '.join(stale)} changed after evaluation. "
                                  "Re-evaluate them before approving.")
-    for qe in qes.values():
-        qe.reviewed = True
+    pending = [q.number for qid, q in leaves.items()
+               if (qes[qid].requires_review or qes[qid].is_mock or (qes[qid].ai_output or {}).get("failure"))
+               and not qes[qid].reviewed]
+    if pending:
+        raise HTTPException(409, f"Mark flagged questions as reviewed before approving: {', '.join(pending)}.")
     sub.status = SubmissionStatus.approved.value
     sub.approved_by = user.id
     sub.approved_at = datetime.now(timezone.utc)

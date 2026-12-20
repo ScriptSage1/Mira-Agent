@@ -223,3 +223,17 @@ def test_photo_sized_page_judges_resolution_against_a_sheet_of_paper():
     assert "low_resolution" not in {f.code for f in flags}
     _, flags, _ = pp.analyse_document(_photo_pdf(700, 1050), MockProvider())
     assert "low_resolution" in {f.code for f in flags}
+
+
+def test_margin_rule_does_not_join_handwriting_into_one_region():
+    import numpy as np
+    from app.pipeline.layout import segment_lines
+
+    ink = np.zeros((1000, 700), dtype=bool)
+    ink[:, 72:75] = True
+    for y in range(60, 930, 60):
+        ink[y:y + 13, 90:450] = True
+    regions = segment_lines(ink)
+    assert len(regions) == 15
+    assert all(r.h < 30 and r.x0 > 75 for r in regions)
+    assert ink[:, 72].all()  # no changes to the source

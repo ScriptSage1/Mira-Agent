@@ -224,6 +224,8 @@ def _criteria_block(ctx: QuestionContext) -> str:
         if c.full_credit:
             parts.append(f"Full marks when: {c.full_credit}")
         if c.partial_rules:
+            parts.append(f"A complete answer earns {fmt_marks(c.max_marks)} marks. Check full credit first. "
+                         "Partial rules apply only to incomplete answers and do not cap full credit.")
             parts.append("Partial-credit rules (use these exact conditions and marks):")
             for r in c.partial_rules:
                 parts.append(f"  - {r.get('condition', '').strip()} -> {fmt_marks(float(r.get('marks', 0)))} marks")
@@ -372,6 +374,8 @@ def validate_evaluation(data: dict[str, Any], ctx: QuestionContext, answer_segme
                               f"{fmt_marks(float(rule.get('marks', 0)))}, not {m}.")
             elif spec.partial_rules and rule is None:
                 review.append(f"{c.criterion_key}: partial credit does not match any of the teacher's partial-credit rules.")
+            elif not spec.partial_rules:
+                review.append(f"{c.criterion_key}: confirm partial credit because no partial-credit rule was supplied.")
         for ev in c.evidence:
             unknown = [sid for sid in ev.segment_ids if sid not in all_segments]
             if unknown:
@@ -623,6 +627,11 @@ def _evaluate_once(provider, ctx, answer_segments, all_segments, images, extra_r
             last_problem = "; ".join(e.errors[:3])
             continue
         result = assemble(out, ctx, all_segments, review + extra_review, provider, resp.model)
+        # Use provider metadata only, never a price supplied in the model's answer.
+        cost = resp.usage.get("total_cost_usd")
+        result.raw.pop("_reported_usd", None)
+        if isinstance(cost, (int, float)) and 0 <= cost < float("inf"):
+            result.raw["_reported_usd"] = cost
         return result
     return failed_evaluation(ctx, provider, f"invalid output after {settings.model_repair_attempts + 1} attempts "
                                             f"({last_problem}).")

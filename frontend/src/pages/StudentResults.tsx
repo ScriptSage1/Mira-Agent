@@ -15,6 +15,7 @@ export default function StudentResults() {
         </div>
       </div>
       <ErrorBanner error={error} />
+      {!error && !data && <p role="status" className="loading-line">Loading results…</p>}
       {data && data.length === 0 ? (
         <div className="card">
           <div className="empty-figure">

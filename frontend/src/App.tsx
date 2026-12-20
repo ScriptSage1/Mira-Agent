@@ -14,19 +14,17 @@ function TopBar() {
   if (!user) return null;
   return (
     <>
-      {config?.demo_mode && user.role !== "student" ? (
-        <div className="demo-strip">
-          Demo mode: no AI model is configured. Marks come from keyword overlap and are not AI judgements.
-        </div>
-      ) : null}
       <header className="topbar">
         <NavLink to="/" className="brand" aria-label="Mira Agent home">
           <img className="brand-mark" src="/brand/mira-logo-128.png" alt="" />
           <img className="brand-word" src="/brand/mira-wordmark-120.png" alt="Mira Agent" />
         </NavLink>
         <nav className="topnav">
-          {user.role === "student" ? <NavLink to="/results">My results</NavLink> : <NavLink to="/" end>Examinations</NavLink>}
+          {user.role === "student" ? <NavLink to="/results">My results</NavLink> : <NavLink to="/" end>Dashboard</NavLink>}
         </nav>
+        {user.role !== "student" && config && <strong className="provider" title={config.demo_mode ? "Offline scoring uses keyword overlap. Review every question." : config.provider}>
+          {config.demo_mode ? "Demo · Keyword scoring" : config.model}
+        </strong>}
         <div className="user">
           <span className="who">{user.name}</span>
           <span className="role">{user.role}</span>

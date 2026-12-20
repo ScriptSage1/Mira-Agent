@@ -17,6 +17,8 @@ from ..models import (
     CalibrationMark,
     CriterionEvaluation,
     Exam,
+    Job,
+    JobStatus,
     Question,
     QuestionEvaluation,
     Submission,
@@ -99,7 +101,21 @@ def report(db: Session, exam: Exam) -> dict[str, Any]:
     all_review = [p for ps in review_pairs.values() for p in ps]
     calib_subs = list(db.scalars(select(Submission).where(Submission.exam_id == exam.id,
                                                           Submission.is_calibration.is_(True))))
+    # Include retries that succeeded and repeat runs. Count only finished work.
+    reported = defaultdict(float)
+    for qe in {qe.id: qe for _, qe, _ in rows}.values():
+        cost = (qe.ai_output or {}).get("_reported_usd")
+        if isinstance(cost, (int, float)):
+            reported[qe.submission_id] += cost
+    seconds = defaultdict(float)
+    jobs = db.execute(select(Job.submission_id, Job.started_at, Job.finished_at).where(
+        Job.exam_id == exam.id, Job.status == JobStatus.succeeded.value,
+        Job.started_at.is_not(None), Job.finished_at.is_not(None)))
+    for sid, start, end in jobs:
+        seconds[sid] += max(0, (end - start).total_seconds())
     return {
+        "timing": {"scripts": len(seconds), "priced": len(reported),
+                   "reported_usd": sum(reported.values()) / len(reported) if reported else None, "mean_seconds": sum(seconds.values()) / len(seconds) if seconds else None},
         "calibration_scripts": [{"id": s.id, "anon_code": s.anon_code, "status": s.status,
                                  "blind_marks_entered": sum(1 for (sid, _c) in blind if sid == s.id)}
                                 for s in calib_subs],

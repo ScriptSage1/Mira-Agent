@@ -102,6 +102,9 @@ def ingest(db: Session, exam: Exam, files: list[tuple[str, bytes]], user: User) 
                 continue
             stored = save_bytes(db, content, kind="script", original_name=fname, created_by=user.id)
             flags: list[dict[str, Any]] = []
+            if settings.is_mock_provider and info.get("sample_has_text") is False:
+                flags.append({"code": "scan_preview", "severity": "warning", "page": None,
+                              "message": "No selectable text in the first pages. Use a typed PDF for offline scoring or enable OCR for scans."})
             student = match_student(fname, roster)
             if student and student.id in taken:
                 flags.append({"code": "upload_student_duplicate", "severity": "warning", "page": None,

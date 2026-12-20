@@ -15,6 +15,7 @@ from ..audit import audit
 from ..config import settings
 from ..db import get_db
 from ..models import (
+    AuditLog,
     Exam,
     ExamEnrollment,
     Job,
@@ -33,6 +34,16 @@ from ..storage import delete_file, read_bytes, save_bytes
 from .serializers import exam_out, question_out, student_out
 
 router = APIRouter(prefix="/api", tags=["exams"])
+
+
+@router.get("/dashboard/activity")
+def recent_activity(user: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    query = (select(AuditLog, Exam.name).join(Exam, Exam.id == AuditLog.exam_id)
+             .order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(6))
+    if user.role != Role.admin.value:
+        query = query.where(Exam.owner_id == user.id)
+    return [{"id": row.id, "at": row.created_at, "exam": name, "exam_id": row.exam_id,
+             "action": row.action} for row, name in db.execute(query)]
 
 
 class ExamIn(BaseModel):

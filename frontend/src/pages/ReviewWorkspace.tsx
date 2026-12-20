@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { get, patch, post, put } from "../api";
-import { useAuth } from "../auth";
 import PageViewer from "../components/PageViewer";
 import {
   AreaField, Btn, Check, Choice, CriterionBadge, ErrorBanner, FLAG_LABELS, Icon, Modal, Notice, StatusBadge, Tag, TextField,
@@ -78,19 +77,26 @@ const LIST_STATE: Partial<Record<Submission["status"], [string, string]>> = {
 export default function ReviewWorkspace() {
   const { sid } = useParams();
   const nav = useNavigate();
-  const { config } = useAuth();
+
   const ev = useLoad(() => get<EvaluationDetail>(`/submissions/${sid}/evaluation`), [sid]);
   const sub = useLoad(() => get<SubmissionDetail>(`/submissions/${sid}`), [sid]);
   const [active, setActive] = useState<string | null>(null);
   const [mode, setMode] = useState<"evidence" | "mapping">("evidence");
-  const [zoom, setZoom] = useState(760);
+  const [zoom, setZoom] = useState(100);
+  const [sidebar, setSidebar] = useState(false);
+  const [present, setPresent] = useState(false);
+  useEffect(() => {
+    const exit = (e: KeyboardEvent) => { if (e.key === "Escape") setPresent(false); };
+    window.addEventListener("keydown", exit);
+    return () => window.removeEventListener("keydown", exit);
+  }, []);
   const data = ev.data;
   const examId = data?.exam.id ?? sub.data?.exam_id;
   const list = useLoad(() => (examId ? get<Submission[]>(`/exams/${examId}/submissions`) : Promise.resolve([] as Submission[])), [examId]);
   const processing = !!sub.data && ["queued", "processing"].includes(sub.data.status);
   usePoll(() => { ev.reload(); sub.reload(); }, processing, 2500);
 
-  useEffect(() => setActive(null), [sid]);
+  useEffect(() => { setActive(null); setMode("evidence"); setZoom(100); }, [sid]);
   // Keyboard navigation between scripts: Alt+← / Alt+→
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -110,8 +116,9 @@ export default function ReviewWorkspace() {
       submission: totals ? { ...d.submission, total_final: totals.total_final } : d.submission });
   };
 
+  if (sub.error && !sub.data) return <ErrorBanner error={sub.error} />;
   if (ev.error && !data) return <div className="page"><ErrorBanner error={ev.error} /><Link to="/">Back</Link></div>;
-  if (!data || !sub.data) return <div className="empty">Loading…</div>;
+  if (!data || !sub.data || data.submission.id !== sid || sub.data.id !== sid) return <div className="empty">Loading…</div>;
   const s = data.submission;
   const editable = s.status === "evaluated" || s.status === "needs_review";
   const waiting = s.status === "needs_attention";
@@ -119,8 +126,19 @@ export default function ReviewWorkspace() {
   const excluded = new Set(sub.data.pages.filter((p) => p.excluded).map((p) => p.index));
 
   return (
-    <div className={`workspace ${config?.demo_mode ? "has-demo" : ""}`}>
-      <aside className="ws-left">
+    <div className={`workspace ${sidebar && !present ? "with-list" : ""} ${present ? "present" : ""}`}>
+      <header className="review-strip">
+        {!present && <>
+          <Link to={`/exams/${data.exam.id}/review`}>← Review queue</Link>
+          <button className="btn small" aria-expanded={sidebar} onClick={() => setSidebar(!sidebar)}>{sidebar ? "Hide scripts" : "Scripts"}</button>
+        </>}
+        <strong>{s.anon_code}{!present && s.student ? " · " + s.student.name : ""}</strong>
+        <StatusBadge status={s.status} />
+        <small>{[...new Set(data.questions.map(q => q.is_mock ? "Keyword demo" : [q.provider, q.model].filter(Boolean).join(" · ")))].join(", ")}</small>
+        {!present && <Link to={`/exams/${data.exam.id}/publish`}>Publish</Link>}
+        <button className="btn small" aria-pressed={present} onClick={() => { setPresent(!present); setMode("evidence"); }}>{present ? "Exit presentation" : "Present"}</button>
+      </header>
+      <aside className="ws-left" aria-label="Script navigation">
         <Link to={`/exams/${data.exam.id}/scripts`} className="crumb">{data.exam.name}</Link>
         <div className="script-id">
           <span className="code">{s.anon_code}</span>
@@ -128,7 +146,7 @@ export default function ReviewWorkspace() {
           <div className="row tight" style={{ marginTop: "var(--spacing-1)" }}><StatusBadge status={s.status} />{s.is_calibration ? <Tag label="Calibration" /> : null}</div>
         </div>
         <div className="row tight">
-          <Btn size="sm" icon="chevronLeft" disabled={!data.prev_id} onClick={() => nav(`/review/${data.prev_id}`)} title="Alt+Left">Previous</Btn>
+          <Btn size="sm" icon="chevronLeft" disabled={!data.prev_id} onClick={() => nav(`/review/${data.prev_id}`)} title="Alt+Left">Prev</Btn>
           <Btn size="sm" icon="chevronRight" disabled={!data.next_id} onClick={() => nav(`/review/${data.next_id}`)} title="Alt+Right">Next</Btn>
         </div>
         <PageChecks flags={s.flags} />
@@ -140,7 +158,7 @@ export default function ReviewWorkspace() {
               return (
                 <Link key={x.id} to={`/review/${x.id}`} className={x.id === sid ? "active" : ""}>
                   <span className="row tight"><span className="mono">{x.anon_code}</span>{st ? <Icon icon={st[0] as never} size="xsm" color="secondary" label={st[1]} /> : null}</span>
-                  <span className="st">{x.total_final ?? ""}</span>
+                  <span className="st">{(x.id === sid ? s.total_final : x.total_final) ?? ""}</span>
                 </Link>
               );
             })}
@@ -148,29 +166,30 @@ export default function ReviewWorkspace() {
         </div>
       </aside>
 
-      <main className="ws-center">
+      <main key={sid} className="ws-center">
         <div className="ws-toolbar">
-          <div className="seg" role="group" aria-label="View">
+          {!present && <div className="seg" role="group" aria-label="View">
             <button aria-pressed={mode === "evidence"} onClick={() => setMode("evidence")}>Evidence</button>
             <button aria-pressed={mode === "mapping"} onClick={() => setMode("mapping")}>Answer mapping</button>
-          </div>
-          <Btn size="sm" variant="ghost" onClick={() => setZoom(Math.max(480, zoom - 120))}>Zoom out</Btn>
-          <Btn size="sm" variant="ghost" onClick={() => setZoom(Math.min(1400, zoom + 120))}>Zoom in</Btn>
+          </div>}
+          <Btn size="sm" variant="ghost" disabled={zoom <= 60} onClick={() => setZoom(Math.max(60, zoom - 20))}>Zoom out</Btn>
+          <button className="linkish" title="Fit to width" onClick={() => setZoom(100)}>{zoom}%</button>
+          <Btn size="sm" variant="ghost" disabled={zoom >= 240} onClick={() => setZoom(Math.min(240, zoom + 20))}>Zoom in</Btn>
           {active ? <Btn size="sm" variant="ghost" onClick={() => setActive(null)}>Show all boxes</Btn> : null}
           <div className="spacer" />
-          <a className="btn small" href={`/api/submissions/${sid}/original.pdf`} target="_blank" rel="noreferrer">Original PDF</a>
-          <a className="btn small" href={`/api/submissions/${sid}/annotated.pdf?basis=${s.status === "approved" || s.status === "published" ? "final" : "ai"}`} target="_blank" rel="noreferrer">Annotated PDF</a>
+          {!present && <><a className="btn small" href={`/api/submissions/${sid}/original.pdf`} target="_blank" rel="noreferrer">Original PDF</a>
+          <a className="btn small" href={`/api/submissions/${sid}/annotated.pdf?basis=${s.status === "approved" || s.status === "published" ? "final" : "ai"}`} target="_blank" rel="noreferrer">{["approved", "published"].includes(s.status) ? "Final PDF" : "Suggested PDF"}</a></>}
         </div>
         {mode === "evidence" ? (
           <PageViewer pageCount={pageCount} pageUrl={(i) => `/api/submissions/${sid}/pages/${i}.png?dpi=130&v=${sub.data!.pages[i]?.rotation_correction ?? 0}`}
-            boxes={boxes} activeCriterionId={active} zoom={zoom} excludedPages={excluded} pageSizes={sub.data!.pages}
-            onBoxClick={(b) => { setActive(b.criterion_evaluation_id); document.getElementById(`crit-${b.criterion_evaluation_id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }); }} />
+            boxes={boxes} activeCriterionId={active} scale={zoom} showNotes={false} excludedPages={excluded} pageSizes={sub.data!.pages}
+            onBoxClick={(b) => { setActive(b.criterion_evaluation_id); }} />
         ) : (
           <MappingEditor sid={sid!} data={data} pageCount={pageCount} zoom={zoom} editable={editable || waiting} waiting={waiting} excluded={excluded} pages={sub.data.pages} onSaved={refreshAll} />
         )}
       </main>
 
-      <aside className="ws-right">
+      <aside className="ws-right" key={sid}>
         <RightPanel data={data} editable={editable} active={active} setActive={setActive} onQuestionUpdate={onQuestionUpdate} refreshAll={refreshAll} processing={processing} />
       </aside>
     </div>
@@ -183,30 +202,38 @@ function RightPanel({ data, editable, active, setActive, onQuestionUpdate, refre
 }) {
   const s = data.submission;
   const { busy, error, run } = useAction();
+  const [approvalError, setApprovalError] = useState("");
   const [history, setHistory] = useState<null | { at: string; user: string; field: string; old: unknown; new: unknown; reason: string }[]>(null);
   const missing = data.leaf_questions.filter((l) => !data.questions.some((q) => q.question_id === l.id));
   const max = data.exam.max_marks;  // under the paper's answering rules, not the sum of every question
-  const anyMock = data.questions.some((q) => q.is_mock);
-  const flagged = data.questions.filter((q) => q.requires_review && !q.reviewed).length;
+  const pending = data.questions.filter(q => (q.requires_review || q.failed || q.is_mock) && !q.reviewed);
+  const flagged = pending.length;
   const stale = data.questions.filter((q) => q.stale).length;
   return (
     <>
       <div className="ledger">
         <div className="stack tight" style={{ gap: 0 }}>
-          <span className="side-label">Total</span>
+          <span className="side-label">Current total</span>
           <div className="row tight" style={{ alignItems: "baseline" }}>
             <span className="score">{fmt(s.total_final)}</span><span className="of">of {fmt(max)}</span>
           </div>
           <div className="notes">
-            {s.total_ai !== null && s.total_ai !== s.total_final ? <span>AI suggested {fmt(s.total_ai)}</span> : null}
+            {s.total_ai !== null ? <span>Suggested {fmt(s.total_ai)}{s.total_ai !== s.total_final && s.total_final !== null ? ` · Change ${s.total_final > s.total_ai ? "+" : ""}${fmt(s.total_final - s.total_ai)}` : ""}</span> : null}
             {data.exam.rules ? <span>Counted: {data.exam.rules}</span> : null}
           </div>
         </div>
         <div className="spacer" />
         <div className="stack tight" style={{ alignItems: "flex-end" }}>
           {editable ? (
-            <Btn variant="primary" disabled={busy || missing.length > 0 || stale > 0} title={missing.length ? "Some questions have no evaluation" : stale ? "Re-evaluate questions whose rubric changed" : undefined}
-              onClick={() => (flagged === 0 || window.confirm(`${flagged} question(s) are flagged for review and not marked as reviewed. Approve anyway?`)) && run(async () => { await post(`/submissions/${s.id}/approve`); await refreshAll(); })}>
+            <Btn variant="primary" disabled={busy || missing.length > 0 || stale > 0 || flagged > 0} title={flagged ? "Review every flagged question first" : missing.length ? "Some questions have no evaluation" : stale ? "Re-evaluate questions whose rubric changed" : undefined}
+              onClick={() => {
+                if (document.querySelector(".ws-right .editor, .ws-right [data-pending='true']")) {
+                  setApprovalError("Finish saving or cancel outstanding edits before approval.");
+                  return;
+                }
+                setApprovalError("");
+                run(async () => { await post(`/submissions/${s.id}/approve`); await refreshAll(); });
+              }}>
               Approve script
             </Btn>
           ) : s.status === "approved" || s.status === "published" ? (
@@ -219,8 +246,17 @@ function RightPanel({ data, editable, active, setActive, onQuestionUpdate, refre
         </div>
       </div>
       <ErrorBanner error={error} />
+      {approvalError && <Notice tone="warning">{approvalError}</Notice>}
       {processing ? <Notice tone="info">This script is being processed. The page refreshes by itself.</Notice> : null}
-      {anyMock ? <Notice tone="warning">Demo evaluation: these marks come from keyword overlap, not an AI model. Mark every criterion yourself.</Notice> : null}
+      {editable && <nav className="question-jumps" aria-label="Question review status">
+        <strong>{flagged ? `${flagged} to review` : "All flags cleared"}</strong>
+        {data.questions.map(q => <button key={q.id} className={pending.includes(q) ? "pending" : ""} onClick={() => {
+          const el = document.getElementById("question-" + q.id);
+          if (el?.getAttribute("aria-expanded") === "false") el.click();
+          el?.scrollIntoView({block: "start", behavior: "smooth"});
+          setActive(q.criteria.find(c => c.evidence.length && ["satisfied", "partial"].includes(c.final.status))?.id ?? null);
+        }}>Q{q.question_number}{q.reviewed ? " ✓" : ""}</button>)}
+      </nav>}
       {s.status === "approved" ? <Notice tone="success">Approved{s.approved_at ? ` ${fmtDate(s.approved_at)}` : ""}. Reopen to change marks.</Notice> : null}
       {s.status === "published" ? <Notice tone="success">Published to the student.</Notice> : null}
       {s.status === "needs_attention" || s.status === "failed" ? <Notice tone="error">{s.flags.find((f) => f.severity === "blocking")?.message ?? s.error ?? "This script needs attention before it can be evaluated. Open Details on the Scripts tab."}</Notice> : null}
@@ -231,7 +267,7 @@ function RightPanel({ data, editable, active, setActive, onQuestionUpdate, refre
       ))}
       {history ? (
         <Modal title="Change history" onClose={() => setHistory(null)} width={640}>
-          {history.length === 0 ? <p className="muted">No changes: every value is the AI's suggestion.</p> : (
+          {history.length === 0 ? <p className="muted">No mark changes recorded.</p> : (
             <table className="data">
               <tbody>
                 {history.map((h, i) => (
@@ -251,6 +287,17 @@ function RightPanel({ data, editable, active, setActive, onQuestionUpdate, refre
 
 function QuestionCard({ q, step, editable, active, setActive, onUpdate }: { q: QuestionEval; step: number; editable: boolean; active: string | null; setActive: (id: string | null) => void; onUpdate: (q: QuestionEval, t?: { total_final: number }) => void }) {
   const [open, setOpen] = useState(true);
+  useEffect(() => {
+    if (!active || !q.criteria.some(c => c.id === active)) return;
+    setOpen(true);
+    const frame = requestAnimationFrame(() => {
+      const el = document.getElementById("crit-" + active);
+      const panel = el?.closest(".ws-right");
+      if (el && panel && window.innerWidth > 860)
+        panel.scrollBy({ top: el.getBoundingClientRect().top - panel.getBoundingClientRect().top - panel.clientHeight * 0.38, behavior: "smooth" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, q.id]);
   const [fb, setFb] = useState(q.final_feedback);
   const [note, setNote] = useState(q.teacher_note);
   const [noteOpen, setNoteOpen] = useState(false);
@@ -262,17 +309,17 @@ function QuestionCard({ q, step, editable, active, setActive, onUpdate }: { q: Q
     onUpdate(r.question);
   });
   return (
-    <div className={`qcard ${open ? "open" : ""}`}>
-      <div className="qc-head" onClick={() => setOpen(!open)} role="button" tabIndex={0} aria-expanded={open}
+    <div data-pending={busy || fb !== q.final_feedback || note !== q.teacher_note} className={`qcard ${open ? "open" : ""}`}>
+      <div id={"question-" + q.id} className="qc-head" onClick={() => setOpen(!open)} role="button" tabIndex={0} aria-expanded={open}
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(!open); } }}>
         <span className="q">Q{q.question_number}</span>
         <span className="fig"><b>{fmt(q.final_score)}</b> <span className="of">of {fmt(q.max_marks)}</span></span>
-        {q.final_score !== q.ai_score ? <span className="meta">AI {fmt(q.ai_score)}</span> : null}
+        {q.final_score !== q.ai_score ? <span className="meta">Suggested {fmt(q.ai_score)}</span> : null}
         <div className="spacer" />
-        {q.is_mock ? <Tag label="Demo" tone="warning" /> : null}
+
         {q.failed ? <Tag label="Not evaluated" tone="error" /> : null}
         {q.stale ? <Tag label="Rubric changed" tone="error" /> : null}
-        {q.requires_review && !q.reviewed ? <Tag label="Review" tone="warning" /> : null}
+        {(q.requires_review || q.is_mock || q.failed) && !q.reviewed ? <Tag label="Review" tone="warning" /> : null}
         {q.reviewed ? <Tag label="Reviewed" tone="success" /> : null}
         <Icon icon={(open ? "chevronDown" : "chevronRight") as never} size="sm" color="secondary" />
       </div>
@@ -295,7 +342,7 @@ function QuestionCard({ q, step, editable, active, setActive, onUpdate }: { q: Q
               <div className="row tight">
                 <Check label="Reviewed" checked={q.reviewed} disabled={busy} onChange={(v) => saveQ({ reviewed: v })} />
                 <div className="spacer" />
-                {q.ai_feedback && q.ai_feedback !== fb ? <Btn size="sm" variant="ghost" onClick={() => { setFb(q.ai_feedback); saveQ({ final_feedback: q.ai_feedback }); }}>Use AI feedback</Btn> : null}
+                {!q.is_mock && q.ai_feedback && q.ai_feedback !== fb ? <Btn size="sm" variant="ghost" onClick={() => { setFb(q.ai_feedback); saveQ({ final_feedback: q.ai_feedback }); }}>Use AI feedback</Btn> : null}
                 {!showNote ? <Btn size="sm" variant="ghost" onClick={() => setNoteOpen(true)}>Add private note</Btn> : null}
               </div>
             ) : null}
@@ -314,6 +361,7 @@ function Attention({ q }: { q: QuestionEval }) {
   const items = [
     ...(q.identification?.needs_review ? ["Check that the right writing was matched to this question (Answer mapping tab)."] : []),
     ...q.review_reasons
+      .filter(r => !q.is_mock || !/demo mode|keyword matching/i.test(r))
       .map((r) => r.replace(/^[•\s]+/, ""))
       // Older evaluations: mapping notes and per-criterion notes ("C3: …") were copied up to the question.
       .filter((r) => !/^question identification is uncertain/i.test(r) && !/^check that the right writing/i.test(r))
@@ -355,15 +403,16 @@ function CriterionCard({ c, step, editable, active, onActivate, onUpdate }: { c:
     <div id={`crit-${c.id}`} className={`crit-row ${statusCls} ${active ? "active" : ""}`}
       onClick={(e) => { if ((e.target as HTMLElement).closest("input,textarea,button,select,[role=combobox],.editor")) return; onActivate(); }}>
       <div className="crit-top">
-        <span className="t">{c.title}</span>
+        <button className="t criterion-link" aria-pressed={active} onClick={onActivate}>{c.title}</button>
         <CriterionBadge status={c.final.status} />
         <span className="fig"><b>{fmt(c.final.marks)}</b><span className="of">/{fmt(c.max_marks)}</span></span>
-        {editable && !editing ? <Btn size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); setEditing(true); }}>Adjust</Btn> : null}
+        {editable && !editing ? <Btn size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); setEditing(true); setWhy(""); }}>Adjust</Btn> : null}
       </div>
-      {c.final.reason ? <div className="c-reason">{brief(c.final.reason)}</div> : null}
-      {c.ai.requires_review && !c.overridden && c.ai.review_reason ? <div className="c-flag">{brief(c.ai.review_reason, 1, 140)}</div> : null}
+      {c.final.reason ? <div className="c-reason">{active ? c.final.reason : brief(c.final.reason)}</div> : null}
+      {active && <p className="meta">{c.evidence.length ? "Evidence on page " + [...new Set(c.evidence.map(e => e.page_index + 1))].join(", ") : "No linked evidence. Check the original answer."}</p>}
+      {c.ai.requires_review && !c.overridden && c.ai.review_reason && !c.ai.review_reason.startsWith("Demo mode") ? <div className="c-flag">{brief(c.ai.review_reason, 1, 140)}</div> : null}
       {(c.ai.status === "satisfied" || c.ai.status === "partial") && !c.evidence.length ? <div className="c-flag">Not located on the page.</div> : null}
-      {c.overridden ? <div className="c-changed">Changed by you (AI gave {fmt(c.ai.marks)}/{fmt(c.max_marks)})</div> : null}
+      {c.overridden ? <div className="c-changed">Adjusted · suggested {fmt(c.ai.marks)}/{fmt(c.max_marks)}</div> : null}
       {c.teacher_comment && !editing ? <div className="meta">Note: {c.teacher_comment}</div> : null}
       {editable && editing ? (
         <div className="editor" onClick={(e) => e.stopPropagation()}>
@@ -371,7 +420,7 @@ function CriterionCard({ c, step, editable, active, onActivate, onUpdate }: { c:
             <TextField label="Marks" numeric size="sm" width={88} value={marks} onChange={setMarks} description={`of ${fmt(c.max_marks)}, steps of ${step}`} />
             <Btn size="sm" variant="ghost" onClick={() => setMarks("0")}>None</Btn>
             <Btn size="sm" variant="ghost" onClick={() => setMarks(String(c.max_marks))}>Full</Btn>
-            {c.ai.marks !== Number(marks) ? <Btn size="sm" variant="ghost" onClick={() => { setMarks(String(c.ai.marks)); setReason(c.ai.reason); }}>Use AI</Btn> : null}
+            {c.ai.marks !== Number(marks) ? <Btn size="sm" variant="ghost" onClick={() => { setMarks(String(c.ai.marks)); setReason(c.ai.reason.startsWith("[DEMO:") ? "" : c.ai.reason); }}>Reset</Btn> : null}
           </div>
           <AreaField label="Explanation for the student" value={reason} onChange={setReason} />
           <TextField label="Private comment" value={comment} onChange={setComment} size="sm" />
@@ -381,7 +430,7 @@ function CriterionCard({ c, step, editable, active, onActivate, onUpdate }: { c:
             {Number(marks) === 0 ? <Btn size="sm" variant="ghost" disabled={busy} onClick={() => save({ status: "cannot_determine" })} title="Mark as not determinable (0 marks)">Cannot determine</Btn> : null}
             <div className="spacer" />
             <Btn size="sm" onClick={() => { setEditing(false); setMarks(String(c.final.marks)); setReason(c.final.reason); setComment(c.teacher_comment); }}>Cancel</Btn>
-            <Btn size="sm" variant="primary" disabled={busy || !dirty} onClick={() => save()}>Save</Btn>
+            <Btn size="sm" variant="primary" disabled={busy || !dirty || !marks.trim() || !Number.isFinite(Number(marks))} onClick={() => save()}>Save</Btn>
           </div>
         </div>
       ) : null}
@@ -398,12 +447,12 @@ function PenaltyRow({ p, step, editable, onUpdate }: { p: PenaltyEval; step: num
     onUpdate(r.question, { total_final: r.total_final });
   });
   return (
-    <div className={`crit-row penalty static ${p.final_applied ? "applied" : ""}`}>
+    <div data-pending={busy || (p.final_applied && Number(amount) !== p.final_marks)} className={`crit-row penalty static ${p.final_applied ? "applied" : ""}`}>
       <div className="crit-top">
         <span className="t">Deduction: {p.description}</span>
         <span className="fig">{p.final_applied ? `−${fmt(p.final_marks)}` : <span className="meta">Not applied</span>}</span>
       </div>
-      <div className="ai-line">AI: {p.ai_applied ? `applied −${fmt(p.ai_marks)}` : "not applied"}{p.ai_reason ? `. ${p.ai_reason}` : ""}</div>
+      <div className="ai-line">Suggested deduction: {p.ai_applied ? `applied −${fmt(p.ai_marks)}` : "not applied"}{p.ai_reason ? `. ${p.ai_reason}` : ""}</div>
       {editable ? (
         <div className="row tight" style={{ marginTop: "var(--spacing-2)", alignItems: "flex-end" }}>
           <Check label="Apply this deduction" checked={p.final_applied} disabled={busy} onChange={(v) => set(v, v ? p.max_marks : undefined)} />
@@ -476,7 +525,7 @@ function MappingEditor({ sid, data, pageCount, zoom, editable, waiting, excluded
         </div>
         {!editable ? <div className="warn-text">The mapping can be changed only while the script is under review.</div> : null}
       </div>
-      <PageViewer pageCount={pageCount} zoom={zoom} excludedPages={excluded} pageSizes={pages}
+      <PageViewer pageCount={pageCount} scale={zoom} excludedPages={excluded} pageSizes={pages}
         pageUrl={(i) => `/api/submissions/${sid}/pages/${i}.png?dpi=130`}
         segments={layout.data?.segments ?? []} segmentQuestion={segQ} selectedSegments={sel}
         onSegmentClick={(s, e) => {

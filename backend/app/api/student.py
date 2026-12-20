@@ -1,6 +1,8 @@
 """Student portal API. Reads only ``PublishedResult`` snapshots owned by the signed-in student."""
 from __future__ import annotations
 
+from ..feedback import public_feedback
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -36,7 +38,11 @@ def my_results(user: User = Depends(require_student), db: Session = Depends(get_
 @router.get("/results/{rid}")
 def my_result(rid: str, user: User = Depends(require_student), db: Session = Depends(get_db)):
     pr = _own_result(db, rid, user)
-    return {"id": pr.id, "published_at": pr.published_at.isoformat(), **pr.snapshot}
+    result = {"id": pr.id, "published_at": pr.published_at.isoformat(), **pr.snapshot}
+    for question in result["questions"]:
+        for item in [question, *question["criteria"]]:
+            item["feedback"] = public_feedback(item["feedback"])
+    return result
 
 
 @router.get("/results/{rid}/pages/{index}.png")

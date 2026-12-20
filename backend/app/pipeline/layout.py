@@ -161,6 +161,16 @@ def segment_lines(binary: np.ndarray) -> list[Region]:
     work[:, :m] = False
     work[:, -m:] = False
 
+    # A notebook margin can join every written line into one page-sized
+    # region. Ignore persistent narrow vertical strokes near either edge
+    # for segmentation only. The image and central diagrams stay intact.
+    x = np.arange(w)
+    side = (x < 0.23 * w) | (x > 0.77 * w)
+    persistent = side & (work.sum(axis=0) > 0.45 * h)
+    for left, right in _group_runs(persistent, max_gap=0):
+        if right - left <= max(4, w // 80):
+            work[:, left:right] = False
+
     min_row_ink = max(2, int(0.002 * w))
     rows = work.sum(axis=1) >= min_row_ink
     bands = _group_runs(rows, max_gap=max(1, h // 400))

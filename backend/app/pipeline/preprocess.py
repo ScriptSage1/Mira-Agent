@@ -106,9 +106,16 @@ def quick_inspect(data: bytes) -> dict[str, Any]:
         doc = open_and_validate(data)
     except DocumentRejected as e:
         return {"ok": False, "flag": e.flag.as_dict(), "page_count": 0}
-    n = doc.page_count
-    doc.close()
-    return {"ok": True, "page_count": n}
+    try:
+        n = doc.page_count
+        # Sample only the first pages. An image-only cover is common.
+        try:
+            sample_has_text = any(doc[i].get_text("text").strip() for i in range(min(3, n)))
+        except (RuntimeError, ValueError):
+            sample_has_text = None
+        return {"ok": True, "page_count": n, "sample_has_text": sample_has_text}
+    finally:
+        doc.close()
 
 
 # ---------------------------------------------------------------- text-layer pages

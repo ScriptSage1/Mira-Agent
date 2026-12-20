@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+from ..feedback import public_feedback
+
 import pymupdf as fitz
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
@@ -107,7 +109,7 @@ def annotate_submission(db: Session, sub: Submission, basis: str, user_id: str |
         annot.set_colors(stroke=stroke)
         # Thick solid outline, scaled to the page so it reads the same on A4 and on phone-photo pages.
         annot.set_border(width=max(2.5, page.rect.width / 260))
-        reason = ce.final_reason if basis == "final" else ce.ai_reason
+        reason = public_feedback(ce.final_reason) if basis == "final" else ce.ai_reason
         annot.set_info(title=f"Q{item['qe'].question.number} {ce.criterion_key}: {ce.criterion_title}",
                        content=(f"{item['status'].replace('_', ' ')}: {_fmt(item['marks'])}/{_fmt(ce.max_marks)}. "
                                 f"{reason}")[:1000])
@@ -181,7 +183,7 @@ def _summary_page(doc: fitz.Document, sub: Submission, qevals: list[QuestionEval
         y += 14
         for ce in qe.criteria:
             status, marks = _criterion_values(ce, basis)
-            line = f"{ce.criterion_key}  {ce.criterion_title}  —  {status.replace('_', ' ')}  {_fmt(marks)}/{_fmt(ce.max_marks)}"
+            line = f"{ce.criterion_key}  {ce.criterion_title}  |  {status.replace('_', ' ')}  {_fmt(marks)}/{_fmt(ce.max_marks)}"
             color = {"satisfied": COLORS["satisfied"][0], "partial": COLORS["partial"][0]}.get(status, (0.45, 0.2, 0.2))
             if y > height - 40:
                 page = doc.new_page(width=width, height=height)

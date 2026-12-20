@@ -1,24 +1,51 @@
+import PixelSky from "../components/PixelSky";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Loupe } from "@lucasmarkes/hairline/react";
 import { get, post } from "../api";
-import { AreaField, Btn, ErrorBanner, MARK_STEP_HINT, Modal, TextField, Tag, fmtDate, useAction, useLoad } from "../components/ui";
+import { AreaField, Btn, ErrorBanner, MARK_STEP_HINT, Modal, TextField, fmtDate, useAction, useLoad, usePoll } from "../components/ui";
 import type { ExamSummary } from "../types";
 
 export default function Dashboard() {
-  const { data, error, loading } = useLoad(() => get<ExamSummary[]>("/exams"), []);
+  const { data, error, loading, reload } = useLoad(() => get<ExamSummary[]>("/exams"), []);
+  type Event = { id: number; at: string; exam: string; exam_id: string; action: string };
+  const activity = useLoad(() => get<Event[]>("/dashboard/activity"), []);
+  const exams = data ?? [];
+  const needsReview = (e: ExamSummary) => e.stats.evaluated + e.stats.needs_review;
+  const needsHelp = (e: ExamSummary) => e.stats.needs_attention + e.stats.failed;
+  const queue = exams.find(needsReview);
+  const issues = exams.filter(needsHelp);
+  const blockedJobs = exams.filter(e => e.stats.jobs_failed && !needsHelp(e));
+  const sum = (fn: (e: ExamSummary) => number) => exams.reduce((n, e) => n + fn(e), 0);
+  const waiting = sum(e => e.stats.not_started);
+  const processing = sum(e => e.stats.processing + e.stats.queued);
+
+  const review = sum(needsReview);
+  const actions: Record<string, string> = {
+    "scripts.upload": "Scripts uploaded", "exam.evaluate": "Evaluation started", "exam.publish": "Results published",
+    "submission.approve": "Script approved", "question.review": "Question reviewed", "submission.reopen": "Script reopened",
+    "evaluation.override": "Mark or feedback changed", "roster.import": "Roster imported", "exam.create": "Exam created", "question.unreview": "Review reopened",
+  };
+  usePoll(() => { reload(); activity.reload(); }, exams.some(e => e.stats.processing + e.stats.queued > 0), 3500);
   const [creating, setCreating] = useState(false);
   return (
-    <div className="page">
-      <div className="page-head">
-        <div className="titles">
-          <h1>Examinations</h1>
-          <p className="muted">Set up an examination, upload answer scripts, review the suggested marks and publish results.</p>
-        </div>
-        <div className="spacer" />
-        {/* With no examinations the empty state carries the only "New examination" button. */}
-        {data && data.length > 0 ? <Btn variant="primary" onClick={() => setCreating(true)}>New examination</Btn> : null}
-      </div>
+    <main className="page dashboard">
+      <header className="desk-banner">
+        <PixelSky />
+        <section>
+          <small>FACULTY WORKSPACE</small>
+          <h1>{!data ? "Examinations" : review ? `${review} script${review === 1 ? "" : "s"} awaiting review` : issues.length ? "Scripts need attention" : "Examinations"}</h1>
+          <nav className="row wrap">
+            {queue ? <Link className="btn resume" to={`/exams/${queue.id}/review`}>Continue reviewing →</Link> :
+              issues.length ? <Link className="btn resume" to={`/exams/${issues[0].id}/scripts?filter=attention`}>Check scripts →</Link> : null}
+            {exams.length > 0 && <button className="btn create" onClick={() => setCreating(true)}>＋ New examination</button>}
+          </nav>
+        </section>
+      </header>
+      {data && <dl className="desk-metrics">
+        {[[exams.length, "Examinations"], [sum(e => e.stats.uploaded), "Scripts uploaded"], [review, "Awaiting review"], [sum(e => e.stats.published), "Published results"]].map(([value,label]) =>
+          <section key={label}><dt>{label}</dt><dd>{value}</dd></section>)}
+      </dl>}
       <ErrorBanner error={error} />
       {loading && !data ? <div className="empty">Loading…</div> : null}
       {data && data.length === 0 ? (
@@ -33,12 +60,34 @@ export default function Dashboard() {
       ) : null}
       {data && data.length > 0 ? (
         <div className="card flush">
-          <div className="list-head"><span>Examination</span><span>Size</span><span>Scripts</span><span /></div>
+          <header className="list-head"><b>Examination</b><b>Details</b><b>Script progress</b><b>Next step</b></header>
           {data.map((e) => <ExamRow key={e.id} exam={e} />)}
         </div>
       ) : null}
+      {exams.length > 0 && <section className="desk-bottom">
+        <article className="card">
+          <h2>Needs attention</h2>
+          {blockedJobs.map(e => <Link key={e.id} className="desk-event" to={`/exams/${e.id}/processing`}>
+            <strong>{e.name}</strong><b>{e.stats.jobs_failed} failed jobs →</b></Link>)}
+          {issues.length ? issues.map(e => <Link className="desk-event" key={e.id} to={`/exams/${e.id}/scripts?filter=attention`}>
+            <strong>{e.name}</strong><b className="error-text">{needsHelp(e)} to check →</b></Link>) :
+            !blockedJobs.length && <p className="muted">No failed or blocked scripts.</p>}
+          {queue && <Link className="desk-event" to={`/exams/${queue.id}/review`}><strong>{queue.name}<small>Next examination to review</small></strong><b>{needsReview(queue)} to review →</b></Link>}
+          {(waiting + processing > 0) && <p className="muted">{waiting} waiting to start · {processing} in progress</p>}
+          {exams.filter(e => e.stats.approved > 0).map(e => <Link className="desk-event" key={e.id} to={`/exams/${e.id}/publish`}>
+            <strong>{e.name}</strong><b>{e.stats.approved} ready to publish →</b></Link>)}
+        </article>
+        <article className="card">
+          <h2>Recent activity</h2>
+          <ErrorBanner error={activity.error} />
+          {activity.data?.slice(0,4).map(a => <Link className="desk-event" key={a.id} to={`/exams/${a.exam_id}/audit`}>
+            <strong className="event-name">{actions[a.action] ?? a.action.replace(/[._]/g, " ")}<small>{a.exam}</small></strong>
+            <time>{fmtDate(a.at)}</time></Link>)}
+          {activity.data?.length === 0 && <p className="muted">Activity will appear here as you work.</p>}
+        </article>
+      </section>}
       {creating ? <CreateExam onClose={() => setCreating(false)} /> : null}
-    </div>
+    </main>
   );
 }
 
@@ -59,10 +108,15 @@ function ExamRow({ exam }: { exam: ExamSummary }) {
     processing: s.queued + s.processing, waiting: s.not_started, attention: s.needs_attention + s.failed,
   };
   const context = [exam.subject, exam.course, exam.semester].filter(Boolean).join(", ");
+  const [target, action] = counts.attention ? ["scripts?filter=attention", "Check issues"] :
+    counts.review ? ["review", "Review"] : s.approved ? ["publish", "Publish"] :
+    counts.processing ? ["processing", "Track"] : !exam.question_count ? ["setup", "Set up"] :
+    !s.students ? ["students", "Add students"] : counts.published && !counts.waiting ? ["publish", "Results"] :
+    ["scripts", counts.waiting ? "Evaluate" : "Upload"];
   return (
-    <Link to={`/exams/${exam.id}`} className="exam-row">
+    <article className="exam-row">
       <div className="stack tight" style={{ gap: 2 }}>
-        <span className="name">{exam.name}</span>
+        <Link className="name" to={`/exams/${exam.id}`}>{exam.name}</Link>
         <span className="meta">{context || "No course details"}{exam.exam_date ? `, ${exam.exam_date}` : ""}</span>
       </div>
       <div className="size">
@@ -85,11 +139,12 @@ function ExamRow({ exam }: { exam: ExamSummary }) {
           </>
         )}
       </div>
-      <div className="stack tight" style={{ alignItems: "flex-end" }}>
-        {exam.published_at ? <Tag label="Results published" tone="success" /> : null}
-        <span className="meta nowrap">Created {fmtDate(exam.created_at)}</span>
-      </div>
-    </Link>
+      <nav className="row wrap tight">
+        <Link className="btn small" to={`/exams/${exam.id}/${target}`}>
+          {action} →
+        </Link>
+      </nav>
+    </article>
   );
 }
 

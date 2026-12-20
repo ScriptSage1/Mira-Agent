@@ -6,6 +6,8 @@ not approved, internal teacher comments, review flags or other students' data.
 """
 from __future__ import annotations
 
+from ..feedback import public_feedback
+
 from datetime import datetime, timezone
 from typing import Any
 
@@ -48,10 +50,10 @@ def build_snapshot(db: Session, exam: Exam, sub: Submission, ad: AnnotatedDocume
             "text": qe.question.text,
             "max_marks": qe.max_marks,
             "score": qe.final_score,
-            "feedback": qe.final_feedback,
+            "feedback": public_feedback(qe.final_feedback),
             "criteria": [{
                 "key": c.criterion_key, "title": c.criterion_title, "max_marks": c.max_marks,
-                "marks": c.final_marks, "status": c.final_status, "feedback": c.final_reason,
+                "marks": c.final_marks, "status": c.final_status, "feedback": public_feedback(c.final_reason),
                 "criterion_evaluation_id": c.id,
             } for c in qe.criteria],
             "penalties": [{"description": p.description, "marks": p.final_marks}
