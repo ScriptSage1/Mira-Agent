@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,6 +21,7 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from ..ai import harness
+from ..ai.parallel import map_in_order
 from ..ai.providers.base import ModelOutputError, ModelProvider, PermanentModelError
 from ..config import settings
 from ..models import Page, QuestionAssignment, Segment, Submission
@@ -301,9 +303,14 @@ def _vision_image(page: fitz.Page) -> Image.Image:
     return img
 
 
+# PyMuPDF is not thread-safe, and image pages are read in parallel: hold this for every use of a page.
+_pdf_lock = threading.Lock()
+
+
 def _process_image_page(page: fitz.Page, draft: PageDraft, provider: ModelProvider, flags: list[Flag]) -> None:
     pno = draft.index + 1
-    img = _vision_image(page)
+    with _pdf_lock:
+        img = _vision_image(page)
     analysis = analyse_page_image(img, segment=True)
     draft.is_blank = analysis.is_blank
     draft.skew = analysis.skew_degrees
@@ -341,11 +348,12 @@ def _process_image_page(page: fitz.Page, draft: PageDraft, provider: ModelProvid
     correction = OCR_ORIENTATION_TO_CORRECTION[ocr.orientation]
     if correction:
         draft.correction = correction
-        apply_rotation_correction(page, correction)
-        draft.width, draft.height = page.rect.width, page.rect.height
+        with _pdf_lock:
+            apply_rotation_correction(page, correction)
+            draft.width, draft.height = page.rect.width, page.rect.height
+            img = _vision_image(page)
         flags.append(Flag("rotated", "info", f"Page {pno} was rotated {correction}° for reading "
                                              "(the original file is unchanged).", pno))
-        img = _vision_image(page)
         analysis = analyse_page_image(img, segment=True)
         regions = analysis.regions
         if not regions:
@@ -422,9 +430,14 @@ def analyse_document(data: bytes, provider: ModelProvider) -> tuple[list[PageDra
     doc = open_and_validate(data)
     flags: list[Flag] = []
     drafts: list[PageDraft] = []
+    page_flags: list[list[Flag]] = []  # per page, so the order never depends on which page is read first
+    pages: list[fitz.Page] = []
+    scans: list[int] = []  # indexes of pages without a text layer
     try:
         for idx in range(doc.page_count):
             page = doc[idx]
+            pages.append(page)
+            found: list[Flag] = []
             draft = PageDraft(index=idx, width=page.rect.width, height=page.rect.height, pdf_rotation=page.rotation)
             words = page.get_text("words")
             chars = sum(len(w[4]) for w in words)
@@ -441,7 +454,7 @@ def analyse_document(data: bytes, provider: ModelProvider) -> tuple[list[PageDra
                         dpi = min(info["width"], info["height"]) / 8.27
                     draft.quality["scan_dpi"] = round(dpi)
                     if dpi < 120:
-                        flags.append(Flag("low_resolution", "warning",
+                        found.append(Flag("low_resolution", "warning",
                                           f"Page {pno} was scanned at about {round(dpi)} dpi; 200+ is recommended.", pno))
                     break
             if chars >= 15:
@@ -450,16 +463,25 @@ def analyse_document(data: bytes, provider: ModelProvider) -> tuple[list[PageDra
                     draft.correction = corr
                     apply_rotation_correction(page, corr)
                     draft.width, draft.height = page.rect.width, page.rect.height
-                    flags.append(Flag("rotated", "info", f"Page {pno} was rotated {corr}° for reading "
+                    found.append(Flag("rotated", "info", f"Page {pno} was rotated {corr}° for reading "
                                                          "(the original file is unchanged).", pno))
                 draft.text_source = "text_layer"
                 draft.segments = _text_layer_segments(page, idx) + _figure_segments(page, idx)
                 draft.quality["chars"] = chars
             else:
-                _process_image_page(page, draft, provider, flags)
-            if draft.is_blank:
-                flags.append(Flag("blank_page", "info", f"Page {pno} is blank.", pno))
+                scans.append(idx)
             drafts.append(draft)
+            page_flags.append(found)
+
+        def read_scan(i: int) -> None:
+            _process_image_page(pages[i], drafts[i], provider, page_flags[i])
+
+        for _ in map_in_order(provider, read_scan, scans):
+            pass
+        for draft, found in zip(drafts, page_flags):
+            flags += found
+            if draft.is_blank:
+                flags.append(Flag("blank_page", "info", f"Page {draft.index + 1} is blank.", draft.index + 1))
     finally:
         doc.close()
 

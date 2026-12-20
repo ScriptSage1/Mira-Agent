@@ -40,6 +40,7 @@ class AnthropicProvider:
         self.model = model or settings.model_name
         self.client = anthropic.Anthropic(timeout=settings.model_timeout_s, max_retries=2)
         self.limiter = RateLimiter(settings.model_requests_per_minute, settings.model_max_concurrency)
+        self.max_parallel = settings.model_max_concurrency
 
     @staticmethod
     def _blocks(parts: list[ContentPart]) -> list[dict]:

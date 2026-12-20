@@ -69,6 +69,7 @@ class ModelProvider(Protocol):
     model: str
     is_mock: bool
     supports_vision: bool
+    # Optional ``max_parallel: int``: calls one script may have in flight at once (1 if absent).
 
     def generate(self, request: ModelRequest) -> ModelResponse: ...
 

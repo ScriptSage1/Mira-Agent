@@ -104,6 +104,7 @@ class ClaudeCliProvider:
         self.exe = resolve_cli(executable or settings.claude_cli_path)
         self.workdir = settings.data_dir / "claude-cli-workdir"
         self.limiter = RateLimiter(settings.model_requests_per_minute, settings.model_max_concurrency)
+        self.max_parallel = settings.model_max_concurrency
 
     @staticmethod
     def _content(parts: list[ContentPart]) -> list[dict]:

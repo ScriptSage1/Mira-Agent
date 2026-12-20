@@ -80,6 +80,7 @@ class LlamaCppProvider:
         self.requested_model = settings.llamacpp_model if model is None else model
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
         self.limiter = RateLimiter(60_000, settings.llamacpp_concurrency)  # a local server has no rate limit
+        self.max_parallel = settings.llamacpp_concurrency
 
     # ------------------------------------------------------------ HTTP
 

@@ -43,7 +43,11 @@ Each call starts a CLI process, so it is slower than the API (roughly 10–60 s 
 
 - **Choosing a model.** Scanned and handwritten sheets need a vision model. If you use local files, pass both `-m model.gguf` and `--mmproj mmproj.gguf`. With a text-only model, scanned pages and answers that include a figure are left for manual grading; they are never marked without the image.
 - **Context size.** `-c` covers the rubric, page images, answer and reply together, and is divided between `-np` slots. If a request doesn't fit, the job fails with a message saying so.
-- **Speed.** Requests go one at a time by default. To run more, raise `-np`, `-c` and `LLAMACPP_CONCURRENCY` together.
+- **Speed.** Requests go one at a time by default. Things to try, most useful first:
+  - Run the model fully on a graphics card. Page images are slow to read on a processor alone.
+  - Several requests at once, if the card has memory to spare: raise `-np`, `-c` and `LLAMACPP_CONCURRENCY` together, for example `-np 2 -c 65536` with `LLAMACPP_CONCURRENCY=2`. Pages and answers of one script then run side by side. This rarely helps without a graphics card.
+  - `LLAMACPP_THINKING=off` for models that think before answering.
+  - `--image-max-tokens 2048` on `llama-server` shrinks page images. Handwriting gets harder to read, so check the results on a few scripts first.
 - **Output.** llama.cpp forces the reply into Mira's JSON format, and the usual checks still run on every mark. A valid format says nothing about the quality of the marking: use the Calibration tab on scripts you have already marked before relying on a model.
 - **Another computer.** Set `LLAMACPP_URL` to its address. Answer sheets then travel over the network, so use https or a trusted network, and start the server with `--api-key` (set the same value in `LLAMACPP_API_KEY`).
 
@@ -74,7 +78,7 @@ If the server isn't running or is still loading, jobs wait and retry. There is n
 | `MODEL_MAX_TOKENS` | `16000` | Output token cap per request. A truncated response is treated as invalid and retried. |
 | `MODEL_TIMEOUT_SECONDS` | `300` | HTTP timeout per request. |
 | `MODEL_REQUESTS_PER_MINUTE` | `40` | Client-side rate limit shared by all workers in the process. |
-| `MODEL_MAX_CONCURRENCY` | `4` | Concurrent model requests per process. |
+| `MODEL_MAX_CONCURRENCY` | `4` | Concurrent model requests per process, over all scripts. Pages are read and answers marked in parallel up to this number. |
 | `MODEL_REPAIR_ATTEMPTS` | `2` | How often the harness re-asks the model after an output fails schema or rule validation. After that the question is marked "not evaluated" for manual grading. |
 | `EVAL_CONSISTENCY_RUNS` | `1` | Set to `2` to evaluate every answer twice and flag criteria where the runs disagree (doubles cost). |
 | `OCR_ENGINE` | `model` | How image-only pages are read: `model` (the vision model reads pre-segmented lines), `tesseract` (needs the `tesseract` binary on PATH; weak on handwriting), or `none` (scans are flagged for manual grading). |

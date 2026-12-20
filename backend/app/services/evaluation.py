@@ -12,6 +12,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..ai import harness
+from ..ai.parallel import map_in_order
 from ..ai.providers.base import ModelProvider
 from ..models import (
     CriterionEvaluation,
@@ -101,6 +102,14 @@ def evaluate_submission(db: Session, sub: Submission, provider: ModelProvider, r
                       if a.segment_keys and qid in by_id}
     pages = {p.index: p for p in db.scalars(select(Page).where(Page.submission_id == sub.id))}
     doc = open_working_copy(read_bytes(sub.file), {i: p.rotation_correction for i, p in pages.items()})
+
+    def evaluate(item) -> harness.ValidatedEvaluation:  # runs on another thread: plain data only, no database
+        ctx, answer, images, extra, note = item
+        if not answer:
+            return harness.missing_answer_evaluation(ctx, provider, note)
+        return harness.evaluate_question(provider, ctx, answer, all_infos, images, extra)
+
+    work = []
     try:
         for q in leaves:
             ctx = question_context(exam, q, sub.anon_code)
@@ -115,19 +124,19 @@ def evaluate_submission(db: Session, sub: Submission, provider: ModelProvider, r
                 extra.append("Parts of this answer could not be read reliably.")
             if any(pages.get(s.page_index) and pages[s.page_index].excluded for s in answer):
                 answer = [s for s in answer if not pages[s.page_index].excluded]
+            note = None
             if not answer:
                 note = ("No answer was found, but some of the student's writing is not matched to any question. "
                         "Check the Answer mapping tab."
                         if unassigned_text >= 40 and not _skipped_by_choice(exam, q, by_id, answered_mains) else None)
-                result = harness.missing_answer_evaluation(ctx, provider, note)
-            else:
-                result = harness.evaluate_question(provider, ctx, answer, all_infos, _images_for(doc, answer), extra)
-            store_result(db, sub, q, result, run)
-            recompute_totals(db, sub)
-            if commit_each:
-                db.commit()
+            work.append((ctx, answer, _images_for(doc, answer), extra, note))
     finally:
         doc.close()
+    for result, q in zip(map_in_order(provider, evaluate, work), leaves):
+        store_result(db, sub, q, result, run)
+        recompute_totals(db, sub)
+        if commit_each:
+            db.commit()
     recompute_totals(db, sub)
 
 
