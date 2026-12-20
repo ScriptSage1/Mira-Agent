@@ -12,7 +12,7 @@ from typing import Any
 import pymupdf as fitz
 
 from ..ai import harness
-from ..ai.providers.base import ContentPart, ModelError, ModelProvider
+from ..ai.providers.base import ContentPart, ModelError, ModelProvider, PermanentModelError
 from ..models import Exam, Question
 from ..pipeline.render import png_bytes, render_page
 from . import qpaper
@@ -117,11 +117,15 @@ def extract_scheme(data: bytes, provider: ModelProvider, exam: Exam) -> dict[str
         return {"method": "none", "note": "Add the questions before reading the marking scheme.",
                 "rubrics": [], "unmatched": [], "missing": [], "general_notes": [], "unreadable": []}
     text, pages, has_text = qpaper.extract_text(data)
+    problem = ""
     if not provider.is_mock:
         try:
             req = harness.build_marking_scheme_request(text if has_text else "(scanned marking scheme: see images)",
                                                        _questions_block(leaves))
-            if provider.supports_vision and (not has_text or pages <= 8):
+            vision = provider.supports_vision
+            if not has_text and not vision:  # never ask a model about pages it can't see
+                raise PermanentModelError("The model in use can't read images.")
+            if vision and (not has_text or pages <= 8):
                 doc = fitz.open(stream=data, filetype="pdf")
                 imgs = [ContentPart("image", image_png=png_bytes(render_page(doc[i], 160))) for i in range(min(pages, 8))]
                 doc.close()
@@ -131,14 +135,17 @@ def extract_scheme(data: bytes, provider: ModelProvider, exam: Exam) -> dict[str
             res = build_drafts(exam, [r.model_dump() for r in out.rubrics])
             return {"method": "model", "general_notes": out.general_notes, "unreadable": out.unreadable,
                     "note": "Read automatically. Check every criterion and mark before applying.", **res}
-        except (ModelError, ValueError):
-            pass
+        except ModelError as e:
+            problem = str(e)
+        except ValueError:
+            problem = "The model's answer was not usable."
     if not has_text:
         return {"method": "none", "rubrics": [], "unmatched": [], "missing": [q.number for q in leaves],
                 "general_notes": [], "unreadable": [],
                 "note": "This marking scheme is a scan or photo. Reading it needs the AI model"
-                        + (", which is not configured (demo mode)." if provider.is_mock else ", and reading failed.")}
+                        + (", which is not configured (demo mode)." if provider.is_mock else f", and reading failed: {problem}")}
     res = build_drafts(exam, heuristic_scheme(text, {norm(q.number) for q in leaves}))
     return {"method": "heuristic", "general_notes": [], "unreadable": [],
-            "note": "Split by part numbers and '- criterion ... marks' lines in the text. Check every criterion.",
+            "note": "Split by part numbers and '- criterion ... marks' lines in the text. Check every criterion."
+                    + (f" Automatic reading failed: {problem}" if problem else ""),
             **res}

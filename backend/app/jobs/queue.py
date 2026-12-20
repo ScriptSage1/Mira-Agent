@@ -138,5 +138,10 @@ def cancel_for_submission(db: Session, submission_id: str) -> int:
     return len(rows)
 
 
-def heartbeat(db: Session, job: Job) -> None:
-    job.lease_expires_at = now() + timedelta(seconds=settings.job_lease_seconds)
+def renew_lease(db: Session, job_id: str, worker_id: str) -> bool:
+    """Extend the lease of a job this worker is still running. Returns False if it no longer holds it."""
+    res = db.execute(update(Job).where(Job.id == job_id, Job.status == JobStatus.running.value,
+                                       Job.locked_by == worker_id)
+                     .values(lease_expires_at=now() + timedelta(seconds=settings.job_lease_seconds)))
+    db.commit()
+    return res.rowcount == 1

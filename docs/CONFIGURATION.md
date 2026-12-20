@@ -19,7 +19,7 @@ credentials"); they are never silently completed.
 
 `MODEL_PROVIDER=claude_cli` sends each model request through `claude -p` instead of the API, using the account the CLI is signed in to (run `claude` once and `/login`). Usage counts against that account's plan. Each request is one locked-down, single-turn call:
 
-- `--model sonnet --effort high` by default (`CLAUDE_CLI_MODEL`, `CLAUDE_CLI_EFFORT`).
+- `--model sonnet --effort medium` by default (`CLAUDE_CLI_MODEL`, `CLAUDE_CLI_EFFORT`).
 - Tools are on: by default Read, Glob, Grep, Bash, PowerShell, WebSearch and WebFetch (`CLAUDE_CLI_TOOLS`), with web search and fetch approved up front (`CLAUDE_CLI_ALLOWED_TOOLS`). Nobody can answer a permission prompt in `-p` mode, so anything else that needs approval is refused: running programs, writing files, reading outside the empty working folder. `--setting-sources project` keeps your personal allow rules out, and `--strict-mcp-config` keeps MCP servers and your connectors out. The system prompt adds rules for tool use, and the names of tools used or refused are logged (never their inputs).
 - Answer sheets are untrusted input and feedback is shown to students. Widen tools with care: pre-approving code execution (for example `CLAUDE_CLI_ALLOWED_TOOLS=WebSearch,WebFetch,Bash(python:*)`) lets text in an answer steer what runs on this machine. `CLAUDE_CLI_TOOLS=none` turns tools off.
 - `--system-prompt` replaces Claude Code's own prompt with the grading prompt. `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` keeps your CLAUDE.md files out of the grading context. The CLI still adds the signed-in account's email address; it is never treated as student information.
@@ -28,20 +28,48 @@ credentials"); they are never silently completed.
 
 Each call starts a CLI process, so it is slower than the API (roughly 10–60 s per request). `MODEL_MAX_CONCURRENCY` limits how many run at once. If the account hits its usage limit, jobs wait 10 minutes and retry; if the CLI is not signed in, they fail with a message saying so.
 
+### A local open-source model (llama.cpp)
+
+`MODEL_PROVIDER=llamacpp` sends each request to a [llama.cpp](https://github.com/ggml-org/llama.cpp) server that you run. With the default address, answer sheets never leave the computer.
+
+1. Install llama.cpp: `winget install llama.cpp`, or unpack a release from its GitHub page.
+2. Start the server with a model that can **read images**. The first run downloads it:
+
+   ```powershell
+   llama-server -hf Qwen/Qwen3-VL-8B-Instruct-GGUF -c 32768 -np 1
+   ```
+
+3. In another window, start Mira with `$env:MODEL_PROVIDER = "llamacpp"`. The desktop launcher uses the same variable if it is set for your Windows account.
+
+- **Choosing a model.** Scanned and handwritten sheets need a vision model. If you use local files, pass both `-m model.gguf` and `--mmproj mmproj.gguf`. With a text-only model, scanned pages and answers that include a figure are left for manual grading; they are never marked without the image.
+- **Context size.** `-c` covers the rubric, page images, answer and reply together, and is divided between `-np` slots. If a request doesn't fit, the job fails with a message saying so.
+- **Speed.** Requests go one at a time by default. To run more, raise `-np`, `-c` and `LLAMACPP_CONCURRENCY` together.
+- **Output.** llama.cpp forces the reply into Mira's JSON format, and the usual checks still run on every mark. A valid format says nothing about the quality of the marking: use the Calibration tab on scripts you have already marked before relying on a model.
+- **Another computer.** Set `LLAMACPP_URL` to its address. Answer sheets then travel over the network, so use https or a trusted network, and start the server with `--api-key` (set the same value in `LLAMACPP_API_KEY`).
+
+If the server isn't running or is still loading, jobs wait and retry. There is no fallback to another model.
+
 ## Variables
 
 ### Model and evaluation
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MODEL_PROVIDER` | `mock` | `anthropic` for real AI evaluation through the Claude API. `claude_cli` for real AI evaluation through the local Claude Code CLI (see below). `mock` is **demo mode**: a keyword heuristic, labelled "DEMO" everywhere, always flagged for review, and it cannot read scans. |
+| `MODEL_PROVIDER` | `mock` | `anthropic` for real AI evaluation through the Claude API. `claude_cli` for real AI evaluation through the local Claude Code CLI (see below). `llamacpp` for an open-source model on your own llama.cpp server. `mock` is **demo mode**: a keyword heuristic, labelled "DEMO" everywhere, always flagged for review, and it cannot read scans. |
 | `MODEL_NAME` | `claude-opus-5-5` | Model used for evaluation, answer identification, OCR and question-paper reading. |
 | `MODEL_EFFORT` | `high` | `output_config.effort` sent with each request (`low`, `medium`, `high`, `xhigh`, `max`). |
 | `CLAUDE_CLI_MODEL` | `sonnet` | `claude_cli` only: the `--model` passed to the CLI (an alias such as `sonnet` or `opus`, or a full model name). |
-| `CLAUDE_CLI_EFFORT` | `high` | `claude_cli` only: the `--effort` passed to the CLI (`low` … `max`). |
+| `CLAUDE_CLI_EFFORT` | `medium` | `claude_cli` only: the `--effort` passed to the CLI (`low` … `max`). |
 | `CLAUDE_CLI_TOOLS` | `Read,Glob,Grep,Bash,PowerShell,WebSearch,WebFetch` | `claude_cli` only: built-in tools the model may call. `none` for no tools, `default` for Claude Code's full set. |
 | `CLAUDE_CLI_ALLOWED_TOOLS` | `WebSearch,WebFetch` | `claude_cli` only: permission rules approved up front (Claude Code syntax, e.g. `Bash(python:*)`). Everything else that needs approval is refused. |
 | `CLAUDE_CLI_PATH` | `claude` on PATH | `claude_cli` only: path to the CLI. On Windows the real `claude.exe` behind npm's `claude.cmd` shim is used, because batch shims garble multi-line arguments. |
+| `LLAMACPP_URL` | `http://127.0.0.1:8080` | `llamacpp` only: address of `llama-server`. |
+| `LLAMACPP_MODEL` | empty | `llamacpp` only: model to ask for, when one server offers several. Empty uses the loaded model. |
+| `LLAMACPP_API_KEY` | empty | `llamacpp` only: the server's `--api-key`, if it has one. |
+| `LLAMACPP_THINKING` | `auto` | `llamacpp` only: `on` or `off` switches thinking for models that support it; `auto` keeps the model's own default. `off` is faster. |
+| `LLAMACPP_TEMPERATURE` | `0.1` | `llamacpp` only: randomness. Low keeps marks steady; above 0 lets a retry differ from the rejected answer. |
+| `LLAMACPP_TIMEOUT_SECONDS` | `1800` | `llamacpp` only: longest wait for one request. |
+| `LLAMACPP_CONCURRENCY` | `1` | `llamacpp` only: requests at once, instead of `MODEL_MAX_CONCURRENCY`. Match the server's `-np`. |
 | `MODEL_FALLBACKS` | `default` | Server-side refusal fallback. `default` lets the API pick a fallback model when the primary declines; `none` or `off` disables it. |
 | `MODEL_MAX_TOKENS` | `16000` | Output token cap per request. A truncated response is treated as invalid and retried. |
 | `MODEL_TIMEOUT_SECONDS` | `300` | HTTP timeout per request. |
@@ -58,7 +86,7 @@ Each call starts a CLI process, so it is slower than the API (roughly 10–60 s 
 | `WORKER_ENABLED` | `true` | Run worker threads inside the API process. Set `false` and run `python -m app.cli worker` separately to scale workers independently. |
 | `WORKER_THREADS` | `3` | Worker threads per process. |
 | `JOB_MAX_ATTEMPTS` | `4` | Automatic attempts per stage before it is marked failed (back-off 15 s, 30 s, 60 s … up to 10 min, or the provider's `retry-after`). |
-| `JOB_LEASE_SECONDS` | `900` | A job held longer than this by a crashed worker is picked up again. |
+| `JOB_LEASE_SECONDS` | `900` | A job left behind by a crashed worker is picked up again after this long. Running jobs renew it. |
 | `WORKER_POLL_SECONDS` | `1.0` | Idle polling interval. |
 
 ### Storage, uploads and retention

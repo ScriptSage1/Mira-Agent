@@ -38,7 +38,7 @@ backend/app/
     identify.py        Stage B: map segments to questions (heuristic + model, cross-checked)
     annotate.py        annotated-PDF generation (separate copy, original untouched)
   ai/
-    providers/         anthropic_provider.py, mock_provider.py, base.py, registry
+    providers/         anthropic_provider.py, claude_cli_provider.py, llamacpp_provider.py, mock_provider.py, base.py, registry
     prompts/           system and task prompts as text files (no prompts in business logic)
     schemas.py         JSON schemas + strict pydantic models for every model output
     harness.py         context construction, calls, validation, repair-retry, consistency checks

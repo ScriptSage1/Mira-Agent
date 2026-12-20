@@ -1,6 +1,7 @@
 """Job queue: retries, back-off, failure visibility, dedupe, leases and duplicate-evaluation guards."""
 from __future__ import annotations
 
+import time
 from datetime import timedelta
 
 import pytest
@@ -9,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.ai.providers.base import TransientModelError
 from app.demo import sample_docs as sd
-from app.jobs import queue
+from app.jobs import queue, worker
 from app.jobs.worker import drain, run_once
 from app.models import (
     Job,
@@ -166,3 +167,19 @@ def test_approved_script_is_not_reevaluated(db, scripted):
     db.expire_all()
     assert len(prov.calls) == n
     assert db.get(Submission, sub.id).status == SubmissionStatus.approved.value
+
+
+def test_lease_is_renewed_while_a_slow_job_runs(db, monkeypatch):
+    """A local model can need longer than one lease; nobody else may pick the job up meanwhile."""
+    _, _, sub = _setup(db)
+    _start(db, sub)
+    monkeypatch.setattr(worker.settings, "job_lease_seconds", 1)
+    stolen = []
+
+    def slow(session, job):
+        time.sleep(1.8)
+        stolen.append(queue.claim_next(db, "worker-b"))
+
+    monkeypatch.setattr(worker.handlers, "execute", slow)
+    assert run_once("worker-a")
+    assert stolen == [None]

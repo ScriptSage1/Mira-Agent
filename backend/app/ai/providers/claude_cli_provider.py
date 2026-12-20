@@ -2,7 +2,7 @@
 
 Each request runs one headless, single-turn CLI call:
 
-* ``--model sonnet --effort high`` by default (``CLAUDE_CLI_MODEL`` / ``CLAUDE_CLI_EFFORT``).
+* ``--model sonnet --effort medium`` by default (``CLAUDE_CLI_MODEL`` / ``CLAUDE_CLI_EFFORT``).
 * Images and text go in as one stream-json user message, so page images never touch the disk.
 * ``--json-schema`` makes the CLI return schema-checked JSON in ``structured_output``.
 * Tools (``CLAUDE_CLI_TOOLS``): by default read/search, shell and web tools. ``CLAUDE_CLI_ALLOWED_TOOLS``

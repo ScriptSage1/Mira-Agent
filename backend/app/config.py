@@ -35,14 +35,15 @@ class Settings:
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("MIRA_DATA_DIR") or os.environ.get("PAPEREVAL_DATA_DIR") or BASE_DIR / "data"))
     database_url: str = field(default_factory=lambda: os.environ.get("DATABASE_URL", ""))
 
-    # Model provider: "anthropic" (Claude API), "claude_cli" (local Claude Code CLI) or "mock" (demo mode, not AI).
+    # Model provider: "anthropic" (Claude API), "claude_cli" (local Claude Code CLI),
+    # "llamacpp" (open-source model on a llama.cpp server) or "mock" (demo mode, not AI).
     model_provider: str = field(default_factory=lambda: os.environ.get("MODEL_PROVIDER", "mock"))
     model_name: str = field(default_factory=lambda: os.environ.get("MODEL_NAME", "claude-opus-5-5"))
     model_effort: str = field(default_factory=lambda: os.environ.get("MODEL_EFFORT", "high"))
     model_fallbacks: str = field(default_factory=lambda: os.environ.get("MODEL_FALLBACKS", "default"))
     # Claude Code CLI provider (MODEL_PROVIDER=claude_cli): runs `claude -p` with the CLI's own sign-in.
     claude_cli_model: str = field(default_factory=lambda: os.environ.get("CLAUDE_CLI_MODEL", "sonnet"))
-    claude_cli_effort: str = field(default_factory=lambda: os.environ.get("CLAUDE_CLI_EFFORT", "high"))
+    claude_cli_effort: str = field(default_factory=lambda: os.environ.get("CLAUDE_CLI_EFFORT", "medium"))
     claude_cli_path: str = field(default_factory=lambda: os.environ.get("CLAUDE_CLI_PATH", ""))
     # Built-in tools the model may use ("none" for no tools, "default" for Claude Code's full set), and the
     # permission rules approved up front. In -p mode anything else that needs approval is refused.
@@ -50,6 +51,14 @@ class Settings:
         "CLAUDE_CLI_TOOLS", "Read,Glob,Grep,Bash,PowerShell,WebSearch,WebFetch"))
     claude_cli_allowed_tools: str = field(default_factory=lambda: os.environ.get(
         "CLAUDE_CLI_ALLOWED_TOOLS", "WebSearch,WebFetch"))
+    # llama.cpp provider (MODEL_PROVIDER=llamacpp): talks to a running llama-server.
+    llamacpp_url: str = field(default_factory=lambda: os.environ.get("LLAMACPP_URL", "http://127.0.0.1:8080"))
+    llamacpp_model: str = field(default_factory=lambda: os.environ.get("LLAMACPP_MODEL", ""))
+    llamacpp_api_key: str = field(default_factory=lambda: os.environ.get("LLAMACPP_API_KEY", ""), repr=False)
+    llamacpp_thinking: str = field(default_factory=lambda: os.environ.get("LLAMACPP_THINKING", "auto"))
+    llamacpp_temperature: float = field(default_factory=lambda: _float("LLAMACPP_TEMPERATURE", 0.1))
+    llamacpp_timeout_s: float = field(default_factory=lambda: _float("LLAMACPP_TIMEOUT_SECONDS", 1800.0))
+    llamacpp_concurrency: int = field(default_factory=lambda: _int("LLAMACPP_CONCURRENCY", 1))
     model_max_tokens: int = field(default_factory=lambda: _int("MODEL_MAX_TOKENS", 16000))
     model_timeout_s: float = field(default_factory=lambda: _float("MODEL_TIMEOUT_SECONDS", 300.0))
     model_requests_per_minute: int = field(default_factory=lambda: _int("MODEL_REQUESTS_PER_MINUTE", 40))

@@ -74,7 +74,7 @@
     <td valign="top">
       <img src="docs/readme/icon-claude.svg" width="40" align="left" alt="">
       <b>Runs on Claude.</b><br>
-      Claude Opus through the API, or Sonnet at high effort through your Claude Code sign-in. A clearly labelled demo mode needs neither.
+      Claude Opus through the API, or Sonnet at medium effort through your Claude Code sign-in. A clearly labelled demo mode needs neither.
     </td>
   </tr>
 </table>
@@ -107,7 +107,7 @@ flowchart LR
 ## Quick start
 
 **You need:** Python 3.12+ (developed on 3.14) and Node.js 20+. For real evaluation, Anthropic API access
-(`ant auth login`, or `ANTHROPIC_API_KEY` on servers) or a signed-in Claude Code CLI. Optional: `tesseract` on PATH for
+(`ant auth login`, or `ANTHROPIC_API_KEY` on servers) a signed-in Claude Code CLI, or a local llama.cpp server. Optional: `tesseract` on PATH for
 `OCR_ENGINE=tesseract`.
 
 ```powershell
@@ -169,7 +169,8 @@ Vite serves the UI on http://localhost:5173 and proxies `/api` to the backend on
 | Backend | Start with | Model |
 | --- | --- | --- |
 | Claude API | `ant auth login` (or set `ANTHROPIC_API_KEY`), then `$env:MODEL_PROVIDER = "anthropic"` | `claude-opus-5-5` (`MODEL_NAME`) |
-| Claude Code CLI | sign in once with `claude`, then `$env:MODEL_PROVIDER = "claude_cli"` | Sonnet at high effort (`CLAUDE_CLI_MODEL`, `CLAUDE_CLI_EFFORT`) |
+| Claude Code CLI | sign in once with `claude`, then `$env:MODEL_PROVIDER = "claude_cli"` | Sonnet at medium effort (`CLAUDE_CLI_MODEL`, `CLAUDE_CLI_EFFORT`) |
+| Local model (llama.cpp) | run `llama-server` with a vision model, then `$env:MODEL_PROVIDER = "llamacpp"` ([setup](docs/CONFIGURATION.md#a-local-open-source-model-llamacpp)) | whichever model the server has loaded |
 
 ```powershell
 $env:MODEL_PROVIDER = "claude_cli"

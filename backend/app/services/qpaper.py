@@ -7,7 +7,7 @@ from typing import Any
 import pymupdf as fitz
 
 from ..ai import harness
-from ..ai.providers.base import ContentPart, ModelError, ModelProvider
+from ..ai.providers.base import ContentPart, ModelError, ModelProvider, PermanentModelError
 from ..pipeline.render import png_bytes, render_page
 
 _Q_START = re.compile(r"^\s*(?:Q(?:uestion)?\s*\.?\s*)?(\d{1,2})\s*[\.\):]\s*(.*)$", re.IGNORECASE)
@@ -173,10 +173,13 @@ def _main_numbers(questions: list[dict[str, Any]]) -> set[str]:
 
 def extract_questions(data: bytes, provider: ModelProvider) -> dict[str, Any]:
     text, pages, has_text = extract_text(data)
+    problem = ""
     if not provider.is_mock:
         try:
             req = harness.build_question_paper_request(text if has_text else "(scanned paper: see images)")
-            if not has_text and provider.supports_vision:
+            if not has_text:
+                if not provider.supports_vision:  # never ask a model about pages it can't see
+                    raise PermanentModelError("The model in use can't read images.")
                 doc = fitz.open(stream=data, filetype="pdf")
                 imgs = [ContentPart("image", image_png=png_bytes(render_page(doc[i], 130))) for i in range(min(pages, 8))]
                 doc.close()
@@ -187,13 +190,16 @@ def extract_questions(data: bytes, provider: ModelProvider) -> dict[str, Any]:
             count, groups = clean_choice(out.answer_count, out.choice_groups, _main_numbers(qs))
             return {"text": text, "method": "model", "questions": qs, "answer_count": count,
                     "choice_groups": groups, "note": "Extracted automatically. Review every question before use."}
-        except (ModelError, ValueError):
-            pass
+        except ModelError as e:
+            problem = str(e)
+        except ValueError:
+            problem = "The model's answer was not usable."
     if not has_text:
         return {"text": "", "method": "none", "questions": [], "answer_count": None, "choice_groups": [],
-                "note": "This question paper is a scan without a text layer. Enter the questions manually"
-                        + ("." if provider.is_mock else " (automatic reading failed).")}
+                "note": "This question paper is a scan without a text layer. Enter the questions manually."
+                        + (f" Automatic reading failed: {problem}" if problem else "")}
     qs = heuristic_questions(text)
     count, groups = clean_choice(*heuristic_choice(text), _main_numbers(qs))
     return {"text": text, "method": "heuristic", "questions": qs, "answer_count": count, "choice_groups": groups,
-            "note": "Split by question numbers found in the text. Review every question before use."}
+            "note": "Split by question numbers found in the text. Review every question before use."
+                    + (f" Automatic reading failed: {problem}" if problem else "")}

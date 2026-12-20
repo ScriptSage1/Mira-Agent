@@ -26,12 +26,17 @@ def get_provider() -> ModelProvider:
                 from .claude_cli_provider import ClaudeCliProvider
 
                 _instance = ClaudeCliProvider()
+            elif name in ("llamacpp", "llama.cpp", "llama_cpp"):
+                from .llamacpp_provider import LlamaCppProvider
+
+                _instance = LlamaCppProvider()
             elif name == "mock":
                 from .mock_provider import MockProvider
 
                 _instance = MockProvider()
             else:
-                raise RuntimeError(f"Unknown MODEL_PROVIDER '{settings.model_provider}'. Use 'anthropic', 'claude_cli' or 'mock'.")
+                raise RuntimeError(f"Unknown MODEL_PROVIDER '{settings.model_provider}'. "
+                                   "Use 'anthropic', 'claude_cli', 'llamacpp' or 'mock'.")
             _instance._configured_for = settings.model_provider  # type: ignore[attr-defined]
         return _instance
 

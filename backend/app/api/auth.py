@@ -96,14 +96,23 @@ def change_password(body: PasswordIn, user: User = Depends(current_user), db: Se
     return {"ok": True}
 
 
+def _model_label() -> str | None:
+    name = settings.model_provider.lower()
+    if settings.is_mock_provider:
+        return None
+    if name in ("claude_cli", "claude-cli"):
+        return f"{settings.claude_cli_model} (Claude CLI, effort {settings.claude_cli_effort})"
+    if name in ("llamacpp", "llama.cpp", "llama_cpp"):
+        return f"{settings.llamacpp_model or 'local model'} (llama.cpp)"
+    return settings.model_name
+
+
 @router.get("/config")
 def public_config():
     """What the UI needs to label demo mode honestly."""
     return {
         "provider": settings.model_provider,
-        "model": None if settings.is_mock_provider else (
-            f"{settings.claude_cli_model} (Claude CLI, effort {settings.claude_cli_effort})"
-            if settings.model_provider.lower() in ("claude_cli", "claude-cli") else settings.model_name),
+        "model": _model_label(),
         "demo_mode": settings.is_mock_provider,
         "ocr_engine": settings.ocr_engine,
         "allow_signup": settings.allow_self_signup,

@@ -9,6 +9,7 @@ import os
 import socket
 import threading
 import time
+from contextlib import contextmanager
 
 from ..config import settings
 from ..db import SessionLocal, create_all
@@ -47,6 +48,32 @@ class WorkerPool:
                 self._stop.wait(settings.worker_poll_seconds)
 
 
+@contextmanager
+def _keep_lease(job_id: str, worker_id: str):
+    """Renew the job's lease while it runs. A local model can take longer than one lease over a whole
+    script; without this another worker would pick up the same job and evaluate it twice."""
+    done = threading.Event()
+
+    def renew() -> None:
+        while not done.wait(max(settings.job_lease_seconds / 3, 0.05)):
+            db = SessionLocal()
+            try:
+                if not queue.renew_lease(db, job_id, worker_id):
+                    return
+            except Exception as e:  # e.g. the database is briefly locked: try again next round
+                log.warning("could not renew the lease of job %s: %s", job_id, type(e).__name__)
+            finally:
+                db.close()
+
+    t = threading.Thread(target=renew, name=f"pe-lease-{job_id[:8]}", daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        done.set()
+        t.join(20)
+
+
 def run_once(worker_id: str = "inline") -> bool:
     """Claim and run a single job. Returns False when nothing was runnable."""
     db = SessionLocal()
@@ -54,7 +81,8 @@ def run_once(worker_id: str = "inline") -> bool:
         job = queue.claim_next(db, worker_id)
         if job is None:
             return False
-        handlers.execute(db, job)
+        with _keep_lease(job.id, worker_id):
+            handlers.execute(db, job)
         return True
     finally:
         db.close()
