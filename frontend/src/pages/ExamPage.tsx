@@ -205,6 +205,7 @@ function Publish({ exam, reload, review = false }: ExamTabProps & { review?: boo
         <div className="card-head">
           <h2>Published</h2><span className="aside">{published.length}</span>
           <div className="spacer" />
+          {published.length > 0 && <a className="btn small" href={`/api/exams/${exam.id}/marks.csv`} download>Export as CSV</a>}
           <Btn variant="danger" disabled={busy || published.length === 0}
             onClick={() => window.confirm("Withdraw all published results from students?") && run(async () => {
               const r = await post<{ withdrawn: number }>(`/exams/${exam.id}/unpublish`);

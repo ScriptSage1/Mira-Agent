@@ -20,6 +20,7 @@ from ..models import (
     ExamEnrollment,
     Job,
     JobStatus,
+    PublishedResult,
     Question,
     Role,
     RubricTemplate,
@@ -678,6 +679,37 @@ def remove_student(exam_id: str, student_id: str, user: User = Depends(require_t
 
 
 # ---------------------------------------------------------------- publication & retention
+
+
+def _csv_cell(value: str) -> str:
+    # Prevent spreadsheet applications interpreting roster values as formulas.
+    return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value
+
+
+@router.get("/exams/{exam_id}/marks.csv")
+def export_marks(exam_id: str, user: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    exam = get_exam_for_teacher(db, exam_id, user)
+    query = (select(PublishedResult, Student).join(Student, Student.id == PublishedResult.student_id)
+             .where(PublishedResult.exam_id == exam.id, PublishedResult.withdrawn.is_(False))
+             .order_by(Student.roll_number, PublishedResult.published_at))
+    rows = []
+    columns = {}
+    for result, student in db.execute(query):
+        marks = publication.question_totals(exam, result.snapshot["questions"])
+        scores = {m["number"]: m["score"] if m["counted"] else "N/A" for m in marks}
+        columns.update(dict.fromkeys(scores))
+        rows.append((student.roll_number, student.name, scores, result.total))
+    if not rows:
+        raise HTTPException(404, "No published results.")
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf)
+    writer.writerow(["Roll number", "Student", *("Q" + n for n in columns), "Total"])
+    for roll, name, scores, total in rows:
+        writer.writerow([_csv_cell(roll), _csv_cell(name), *(scores.get(n, "N/A") for n in columns),
+                         total])
+    return Response(buf.getvalue().encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="marks-{exam.id}.csv"',
+                             "Cache-Control": "private, no-store"})
 
 
 @router.post("/exams/{exam_id}/publish")

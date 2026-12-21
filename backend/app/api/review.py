@@ -21,13 +21,24 @@ from ..models import (
     User,
 )
 from ..security import get_exam_for_teacher, get_submission_for_teacher, require_teacher
-from ..services import choice
+from ..services import choice, publication, scoring
 from ..services import calibration as calib_svc
 from ..services import review as review_svc
 from ..services import rubric as rubric_svc
 from .serializers import question_eval_out, submission_out
 
 router = APIRouter(prefix="/api", tags=["review"])
+
+
+@router.get("/submissions/{sid}/marks")
+def marks_summary(sid: str, user: User = Depends(require_teacher), db: Session = Depends(get_db)):
+    sub = get_submission_for_teacher(db, sid, user)
+    exam = sub.exam
+    qes = scoring.current_evaluations(db, sid)
+    scores = scoring.main_scores(exam, qes, "final_score")
+    counted = choice.counted(exam, scores)
+    return [{"number": q.number, "score": round(scores[q.id], 4), "max_marks": q.max_marks,
+             "counted": q.id in counted} for q in choice.main_questions(exam) if q.id in scores]
 
 
 @router.get("/submissions/{sid}/evaluation")

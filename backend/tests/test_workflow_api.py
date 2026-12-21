@@ -1,4 +1,4 @@
-"""End-to-end workflow through the HTTP API (teacher → student)."""
+"""End-to-end workflow through the HTTP API (teacher â†’ student)."""
 from __future__ import annotations
 
 import io
@@ -22,7 +22,7 @@ def setup_exam(client) -> str:
                                         "mark_step": 0.5, "exam_date": "2026-11-20"})
     assert r.status_code == 200, r.text
     exam_id = r.json()["id"]
-    # question paper → draft questions (not authoritative) → teacher saves them
+    # question paper â†’ draft questions (not authoritative) â†’ teacher saves them
     r = client.post(f"/api/exams/{exam_id}/question-paper",
                     files={"file": ("qp.pdf", sd.question_paper_pdf(), "application/pdf")})
     assert r.status_code == 200 and r.json()["has_text"]
@@ -192,6 +192,19 @@ def test_full_workflow(client, scripted):
     assert pub["published"] == 2, pub
     assert pub["skipped"][0]["reason"] == "no student linked to this script"
 
+    import csv
+    summary = client.get(f"/api/submissions/{sample}/marks").json()
+    assert sum(m["score"] for m in summary if m["counted"]) == before_total + 0.5
+    export = client.get(f"/api/exams/{exam_id}/marks.csv")
+    rows = list(csv.DictReader(export.content.decode("utf-8-sig").splitlines()))
+    assert [r["Roll number"] for r in rows] == ["22CS001", "22CS002"]
+    assert float(rows[0]["Total"]) == before_total + 0.5
+    assert "Counted questions" not in rows[0] and "Maximum" not in rows[0]
+    assert list(rows[0])[-1] == "Total" and None not in rows[0]
+    for m in summary:
+        value = rows[0]["Q" + m["number"]]
+        assert (float(value) == m["score"]) if m["counted"] else (value == "N/A")
+
     # ---------------- student portal
     client.post("/api/auth/logout")
     assert client.post("/api/auth/login", json={"email": "aarav@student.example.edu",
@@ -206,6 +219,8 @@ def test_full_workflow(client, scripted):
     assert client.get(f"/api/student/results/{rid}/pages/0.png").headers["content-type"] == "image/png"
     pdf = client.get(f"/api/student/results/{rid}/annotated.pdf")
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    assert client.get(f"/api/exams/{exam_id}/marks.csv").status_code == 403
+    assert client.get(f"/api/submissions/{sample}/marks").status_code == 403
     # teacher endpoints and other students' data are off-limits
     assert client.get(f"/api/exams/{exam_id}").status_code == 403
     assert client.get(f"/api/submissions/{sample}/original.pdf").status_code == 403

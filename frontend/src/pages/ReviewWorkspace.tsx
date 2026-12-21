@@ -8,6 +8,32 @@ import {
 } from "../components/ui";
 import type { AnnotationBox, CriterionEval, EvaluationDetail, Flag, Layout, PageInfo, PenaltyEval, QuestionEval, Submission, SubmissionDetail } from "../types";
 
+type MainMark = { number: string; score: number; max_marks: number; counted: boolean };
+
+function MarksSummary({ data, close }: { data: EvaluationDetail; close: () => void }) {
+  const { submission: s, exam } = data;
+  const marks = useLoad(() => get<MainMark[]>(`/submissions/${s.id}/marks`), [s.id]);
+  return (
+    <Modal title="Marks summary" width={560} onClose={close}>
+      <p className="muted">{s.anon_code} · {exam.name}</p>
+      {marks.error ? <ErrorBanner error={marks.error} /> : !marks.data ? <p>Loading marks…</p> : <>
+        <table className="data">
+          <thead><tr><th>Question</th><th>Included in total</th><th className="right">Marks</th></tr></thead>
+          <tbody>{marks.data.map(m => (
+            <tr key={m.number}>
+              <td>Q{m.number}</td>
+              <td>{m.counted ? <Tag label="Counted" tone="success" /> : <span className="muted">Excluded</span>}</td>
+              <td className="right num"><strong>{fmt(m.score)}</strong> / {fmt(m.max_marks)}</td>
+            </tr>
+          ))}</tbody>
+          <tfoot><tr><th colSpan={2}>Total</th><th className="right num">{fmt(s.total_final)} / {fmt(exam.max_marks)}</th></tr></tfoot>
+        </table>
+        {exam.rules && <p className="muted">{exam.rules}</p>}
+      </>}
+    </Modal>
+  );
+}
+
 const COLORS = { satisfied: "var(--mira-ok)", partial: "var(--mira-partial)", review: "var(--mira-review)" };
 
 /** The first `n` sentences of a text, capped in length: the full text stays available in the edit form. */
@@ -84,6 +110,7 @@ export default function ReviewWorkspace() {
   const [mode, setMode] = useState<"evidence" | "mapping">("evidence");
   const [zoom, setZoom] = useState(100);
   const [sidebar, setSidebar] = useState(false);
+  const [summary, setSummary] = useState(false);
   const [present, setPresent] = useState(false);
   useEffect(() => {
     const exit = (e: KeyboardEvent) => { if (e.key === "Escape") setPresent(false); };
@@ -96,7 +123,7 @@ export default function ReviewWorkspace() {
   const processing = !!sub.data && ["queued", "processing"].includes(sub.data.status);
   usePoll(() => { ev.reload(); sub.reload(); }, processing, 2500);
 
-  useEffect(() => { setActive(null); setMode("evidence"); setZoom(100); }, [sid]);
+  useEffect(() => { setSummary(false); setActive(null); setMode("evidence"); setZoom(100); }, [sid]);
   // Keyboard navigation between scripts: Alt+← / Alt+→
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -121,6 +148,9 @@ export default function ReviewWorkspace() {
   if (!data || !sub.data || data.submission.id !== sid || sub.data.id !== sid) return <div className="empty">Loading…</div>;
   const s = data.submission;
   const editable = s.status === "evaluated" || s.status === "needs_review";
+  const canSummarize = (editable || s.status === "approved" || s.status === "published") &&
+    s.total_final !== null && data.leaf_questions.every(l => data.questions.some(q => q.question_id === l.id)) &&
+    !data.questions.some(q => q.stale || ((q.requires_review || q.failed || q.is_mock) && !q.reviewed));
   const waiting = s.status === "needs_attention";
   const pageCount = sub.data.pages.length || s.page_count;
   const excluded = new Set(sub.data.pages.filter((p) => p.excluded).map((p) => p.index));
@@ -134,9 +164,11 @@ export default function ReviewWorkspace() {
         </>}
         <strong>{s.anon_code}{!present && s.student ? " · " + s.student.name : ""}</strong>
         <StatusBadge status={s.status} />
+        {canSummarize && <button className="btn small" onClick={() => setSummary(true)}>Marks summary</button>}
         {!present && <Link to={`/exams/${data.exam.id}/publish`}>Publish</Link>}
         <button className="btn small" aria-pressed={present} onClick={() => { setPresent(!present); setMode("evidence"); }}>{present ? "Exit presentation" : "Present"}</button>
       </header>
+      {summary && canSummarize && <MarksSummary data={data} close={() => setSummary(false)} />}
       <aside className="ws-left" aria-label="Script navigation">
         <Link to={`/exams/${data.exam.id}/scripts`} className="crumb">{data.exam.name}</Link>
         <div className="script-id">

@@ -33,6 +33,21 @@ from . import choice, scoring
 from . import rubric as rubric_svc
 
 
+def question_totals(exam: Exam, questions: list[dict]) -> list[dict]:
+    """Use the saved grouping and counted decisions, including for best-of-N papers."""
+    by_id = {q.id: q for q in exam.questions}
+    # Older publications saved only the part number.
+    parents = {q.number: choice.main_of(q, by_id).number for q in exam.questions}
+    totals = {}
+    for part in questions:
+        number = part.get("main_number") or parents.get(part["number"], part["number"])
+        row = totals.setdefault(number, {"number": number, "score": 0, "max_marks": 0,
+                                         "counted": part.get("counted", True)})
+        for field in ("score", "max_marks"):
+            row[field] = round(row[field] + part[field], 4)
+    return list(totals.values())
+
+
 def build_snapshot(db: Session, exam: Exam, sub: Submission, ad: AnnotatedDocument) -> dict[str, Any]:
     qes = list(db.scalars(select(QuestionEvaluation).join(Question, Question.id == QuestionEvaluation.question_id)
                           .where(QuestionEvaluation.submission_id == sub.id, QuestionEvaluation.is_current.is_(True))
@@ -46,6 +61,7 @@ def build_snapshot(db: Session, exam: Exam, sub: Submission, ad: AnnotatedDocume
     for qe in qes:
         questions.append({
             "number": qe.question.number,
+            "main_number": choice.main_of(qe.question, by_id).number,
             "counted": keep is None or choice.main_of(qe.question, by_id).id in keep,
             "text": qe.question.text,
             "max_marks": qe.max_marks,
