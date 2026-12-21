@@ -10,7 +10,11 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 BASE_DIR = Path(__file__).resolve().parent.parent
+# Explicit environment settings (including tests and offline rehearsal) take precedence.
+load_dotenv(BASE_DIR / ".env.local", override=False)
 
 
 def _bool(name: str, default: bool) -> bool:

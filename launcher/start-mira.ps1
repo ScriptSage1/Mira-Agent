@@ -38,5 +38,11 @@ if (-not (Test-Server)) {
   }
 }
 
+$config = Invoke-RestMethod -Uri ($health + "api/auth/config") -TimeoutSec 5
+if ($config.provider -notin @("claude_cli", "claude-cli", "anthropic")) {
+  Show-Error "Port 8000 is running $($config.provider). Stop that server and restart Mira with Claude before evaluating."
+  exit 1
+}
+
 if ($brave) { Start-Process -FilePath $brave -ArgumentList $url }
 else { Start-Process $url }  # Brave isn't installed: fall back to the default browser

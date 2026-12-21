@@ -134,7 +134,6 @@ export default function ReviewWorkspace() {
         </>}
         <strong>{s.anon_code}{!present && s.student ? " · " + s.student.name : ""}</strong>
         <StatusBadge status={s.status} />
-        <small>{[...new Set(data.questions.map(q => q.is_mock ? "Keyword demo" : [q.provider, q.model].filter(Boolean).join(" · ")))].join(", ")}</small>
         {!present && <Link to={`/exams/${data.exam.id}/publish`}>Publish</Link>}
         <button className="btn small" aria-pressed={present} onClick={() => { setPresent(!present); setMode("evidence"); }}>{present ? "Exit presentation" : "Present"}</button>
       </header>

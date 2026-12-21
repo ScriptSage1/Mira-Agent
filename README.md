@@ -16,6 +16,7 @@
 </p>
 
 <p align="center">
+  <a href="#demo-logins">Demo logins</a>
   <a href="#quick-start"><img src="https://img.shields.io/badge/Quick-start-1fbdb5?style=for-the-badge&labelColor=3a1233" alt="Quick start"></a>
   <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/How_it-works-fdc254?style=for-the-badge&labelColor=3a1233" alt="How it works"></a>
   <a href="docs/CONFIGURATION.md"><img src="https://img.shields.io/badge/All-settings-fdc254?style=for-the-badge&labelColor=3a1233" alt="All settings"></a>
@@ -99,8 +100,7 @@ flowchart LR
   land where text really is, and every quote is checked against those regions.
 - **Invalid output is repaired or rejected.** A question that can't be evaluated is shown as *not evaluated* for
   manual grading; failures are never shown as finished.
-- **Demo mode** (`MODEL_PROVIDER=mock`, the default) uses a keyword heuristic. It is labelled DEMO on every screen and
-  every mark, is always flagged for review, and can't read scans.
+- **Demo mode** (`MODEL_PROVIDER=mock`, the default) uses a keyword heuristic. It flags marks for review and can't read scans.
 
 <p align="center"><img src="docs/readme/divider.svg" width="880" alt=""></p>
 
@@ -130,12 +130,29 @@ cd backend
 
 Open http://localhost:8000. The server runs the API, the background workers and the built frontend on one port.
 
+### Demo logins
+
+**Regular app** · [localhost:8000](http://localhost:8000/login)
+
+Run the seed command above once to create these local accounts. The student sees results only for scripts linked to that account and published by the teacher.
+
 | Demo sign-in | Email | Password |
 | --- | --- | --- |
 | 🧑‍🏫 Teacher | `teacher@demo.mira-agent.local` | `teach-demo-1` |
 | 🎓 Student | `student@demo.mira-agent.local` | `student-demo-1` |
 
-These accounts exist only in your local database. Don't seed demo data on a production server.
+**Offline rehearsal** · [127.0.0.1:8141](http://127.0.0.1:8141/login)
+
+Run [Rehearse.cmd](Rehearse.cmd) on Windows after setup. Each launch creates a fresh classroom with synthetic scripts and keyword scoring. See the [rehearsal walkthrough](DEMO.md).
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Teacher | `prof@uni.edu` | `correct-horse-1` |
+| Student | `aarav@student.example.edu` | `student-pass-0` |
+
+Keep both sets of accounts on localhost. Never use these public passwords on a shared server. Students added separately through the roster use their own credentials.
+
+The Windows desktop shortcut expects Claude. For direct server launches, you can set `MODEL_PROVIDER=claude_cli` in the ignored `backend/.env.local` file. Explicit environment variables take precedence.
 
 <details>
 <summary><b>About the demo data</b></summary>

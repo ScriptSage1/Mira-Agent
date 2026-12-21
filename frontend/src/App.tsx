@@ -9,7 +9,7 @@ import StudentResults from "./pages/StudentResults";
 import StudentResultView from "./pages/StudentResultView";
 
 function TopBar() {
-  const { user, config, logout } = useAuth();
+  const { user, logout } = useAuth();
   const nav = useNavigate();
   if (!user) return null;
   return (
@@ -22,9 +22,6 @@ function TopBar() {
         <nav className="topnav">
           {user.role === "student" ? <NavLink to="/results">My results</NavLink> : <NavLink to="/" end>Dashboard</NavLink>}
         </nav>
-        {user.role !== "student" && config && <strong className="provider" title={config.demo_mode ? "Offline scoring uses keyword overlap. Review every question." : config.provider}>
-          {config.demo_mode ? "Demo · Keyword scoring" : config.model}
-        </strong>}
         <div className="user">
           <span className="who">{user.name}</span>
           <span className="role">{user.role}</span>
