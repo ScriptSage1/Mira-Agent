@@ -45,9 +45,9 @@ export const RouterAnchor = forwardRef<HTMLAnchorElement, { href: string } & Rea
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
-export function Btn({ children, label, variant = "secondary", size = "md", disabled, onClick, type = "button", title, icon, iconOnly, href }: {
+export function Btn({ children, label, variant = "secondary", size = "md", disabled, onClick, type = "button", title, icon, iconOnly, href, newTab }: {
   children?: ReactNode; label?: string; variant?: Variant; size?: "sm" | "md" | "lg"; disabled?: boolean;
-  onClick?: (e: React.MouseEvent) => void; type?: "button" | "submit"; title?: string; icon?: string; iconOnly?: boolean; href?: string;
+  onClick?: (e: React.MouseEvent) => void; type?: "button" | "submit"; title?: string; icon?: string; iconOnly?: boolean; href?: string; newTab?: boolean;
 }) {
   return (
     <Button
@@ -59,6 +59,8 @@ export function Btn({ children, label, variant = "secondary", size = "md", disab
       type={type}
       tooltip={title}
       href={href}
+      target={newTab ? "_blank" : undefined}
+      rel={newTab ? "noopener" : undefined}
       isIconOnly={iconOnly}
       icon={icon ? <Icon icon={icon as never} /> : undefined}
     />

@@ -14,7 +14,7 @@ This local demo uses generated answers and keyword scoring. It does not call an 
 1. Start with the dashboard. Open CS201 DS and show Questions and rubric. The rubric is worth 20 marks. Calibration has a separate sample for independent marking. A dash means there are no comparisons yet.
 2. Select Review, then Aarav Mehta. Click Present. Click Q3 in the question list and show the tree with root 50. The keyword scorer overlooked the diagram. Adjust Correct tree structure to Full. Explain the root, branches and four leaves, add a reason for change, and save. The total moves from 15 to 18. Check Change history.
 3. Verify Q3's sorted traversal and both Q2b criteria for the halving proof and logarithmic complexity. Full credit on those three raises the total to 20. Check the other answers and tick Reviewed for all five questions. Finish saving before approving. Press Escape to leave presentation mode.
-4. Approve the script, choose Publish, inspect the approved list and confirm publication. The other two scripts stay pending. Sign out and use the student login to show the result, evidence and teacher explanation.
+4. Approve the script, choose Publish, inspect the approved list and confirm publication. The other two scripts stay pending. Click Student sign-in in the top bar and use the student login in the new tab to show the result, evidence and teacher explanation.
 5. Close by proposing a supervised pilot on unseen papers. Measure time including corrections, exact agreement and average absolute mark difference against independent faculty marks.
 
 ## If something goes wrong

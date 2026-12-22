@@ -247,6 +247,24 @@ def test_auth_and_exam_isolation(client):
     assert client.post("/api/auth/login", json={"email": "b@uni.edu", "password": "wrong-password"}).status_code == 401
 
 
+def test_teacher_and_student_signed_in_together(client):
+    register_teacher(client)
+    exam_id = setup_exam(client)
+    assert client.post("/api/auth/login", json={"email": sd.STUDENTS[0][2],
+                                                "password": "student-pass-0"}).status_code == 200
+    as_teacher, as_student = {"X-Session-Role": "teacher"}, {"X-Session-Role": "student"}
+    assert client.get("/api/auth/me", headers=as_teacher).json()["user"]["role"] == "teacher"
+    assert client.get("/api/auth/me", headers=as_student).json()["user"]["role"] == "student"
+    # No header here: images and PDF links can't send one.
+    assert client.get(f"/api/exams/{exam_id}").status_code == 200
+    assert client.get("/api/student/results").status_code == 200
+    # Signing out of one side leaves the other signed in, and the student still can't reach teacher data.
+    client.post("/api/auth/logout", headers=as_teacher)
+    assert client.get("/api/auth/me", headers=as_teacher).status_code == 401
+    assert client.get("/api/auth/me", headers=as_student).status_code == 200
+    assert client.get(f"/api/exams/{exam_id}").status_code == 403
+
+
 def test_rubric_change_marks_evaluations_stale_and_reevaluates_selectively(client, scripted):
     prov = scripted({"evaluate_question": keyword_evaluator()})
     register_teacher(client)

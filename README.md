@@ -136,6 +136,8 @@ Open http://localhost:8000. The server runs the API, the background workers and 
 
 Run the seed command above once to create these local accounts. The student sees results only for scripts linked to that account and published by the teacher.
 
+A teacher and a student can be signed in at once in two tabs of the same browser. Use **Student sign-in** in the top bar, or open `/login` in a new tab.
+
 | Demo sign-in | Email | Password |
 | --- | --- | --- |
 | 🧑‍🏫 Teacher | `teacher@demo.mira-agent.local` | `teach-demo-1` |

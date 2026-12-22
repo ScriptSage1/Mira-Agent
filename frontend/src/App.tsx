@@ -1,4 +1,4 @@
-import { Navigate, NavLink, Route, Routes, useNavigate } from "react-router-dom";
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth";
 import { Btn } from "./components/ui";
 import Login from "./pages/Login";
@@ -15,7 +15,7 @@ function TopBar() {
   return (
     <>
       <header className="topbar">
-        <NavLink to="/" className="brand" aria-label="Mira Agent home">
+        <NavLink to={user.role === "student" ? "/results" : "/"} className="brand" aria-label="Mira Agent home">
           <img className="brand-mark" src="/brand/mira-logo-128.png" alt="" />
           <img className="brand-word" src="/brand/mira-wordmark-120.png" alt="Mira Agent" />
         </NavLink>
@@ -26,6 +26,9 @@ function TopBar() {
           <span className="who">{user.name}</span>
           <span className="role">{user.role}</span>
         </div>
+        <Btn variant="ghost" size="sm" href="/login" newTab>
+          {user.role === "student" ? "Teacher sign-in" : "Student sign-in"}
+        </Btn>
         <Btn variant="ghost" size="sm" onClick={async () => { await logout(); nav("/login"); }}>Sign out</Btn>
       </header>
     </>
@@ -34,6 +37,7 @@ function TopBar() {
 
 function Routed() {
   const { user, loading } = useAuth();
+  const { pathname } = useLocation();
   if (loading) return <div className="empty">Loading…</div>;
   if (!user)
     return (
@@ -42,6 +46,8 @@ function Routed() {
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     );
+  // The sign-in page stays reachable while signed in, so a second tab can sign in to the other side.
+  if (pathname === "/login") return <Login />;
   if (user.role === "student")
     return (
       <>

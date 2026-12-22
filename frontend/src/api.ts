@@ -1,4 +1,20 @@
 // Thin fetch wrapper. Session is an HttpOnly cookie; mutating requests carry the CSRF header the API requires.
+// Teachers and students have separate cookies, so each tab remembers which of the two it is using.
+
+const TAB_ROLE_KEY = "mira.tabRole";
+
+/** The session this tab uses. A new tab has none yet, so a deep link decides; elsewhere the server picks. */
+function tabRole(): string | null {
+  const saved = sessionStorage.getItem(TAB_ROLE_KEY);
+  if (saved) return saved;
+  if (/^\/results(\/|$)/.test(location.pathname)) return "student";
+  if (/^\/(exams|review)\//.test(location.pathname)) return "teacher";
+  return null;
+}
+
+export function setTabRole(role: string) {
+  sessionStorage.setItem(TAB_ROLE_KEY, role);
+}
 
 export class ApiError extends Error {
   status: number;
@@ -24,6 +40,8 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   const init: RequestInit = { method, credentials: "same-origin", headers: {} as Record<string, string> };
   const headers = init.headers as Record<string, string>;
   if (method !== "GET") headers["X-Requested-With"] = "MiraAgent";
+  const role = tabRole();
+  if (role) headers["X-Session-Role"] = role;
   if (body instanceof FormData) init.body = body;
   else if (body !== undefined) {
     headers["Content-Type"] = "application/json";

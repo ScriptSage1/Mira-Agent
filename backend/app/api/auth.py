@@ -10,11 +10,12 @@ from ..config import settings
 from ..db import get_db
 from ..models import Role, User
 from ..security import (
-    SESSION_COOKIE,
+    cookie_for_role,
     create_session,
     current_user,
     destroy_session,
     hash_password,
+    requested_cookies,
     verify_password,
 )
 from .serializers import student_out, user_out
@@ -33,8 +34,8 @@ class RegisterIn(BaseModel):
     password: str = Field(min_length=8, max_length=200)
 
 
-def _set_cookie(resp: Response, token: str) -> None:
-    resp.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="lax", secure=settings.cookie_secure,
+def _set_cookie(resp: Response, user: User, token: str) -> None:
+    resp.set_cookie(cookie_for_role(user.role), token, httponly=True, samesite="lax", secure=settings.cookie_secure,
                     max_age=settings.session_hours * 3600, path="/")
 
 
@@ -44,7 +45,7 @@ def login(body: LoginIn, response: Response, db: Session = Depends(get_db)):
     if not user or not user.is_active or not verify_password(body.password, user.password_hash):
         raise HTTPException(401, "Incorrect email or password.")
     token = create_session(db, user)
-    _set_cookie(response, token)
+    _set_cookie(response, user, token)
     audit(db, user_id=user.id, action="auth.login", entity_type="user", entity_id=user.id)
     db.commit()
     return {"user": user_out(user)}
@@ -61,14 +62,15 @@ def register(body: RegisterIn, response: Response, db: Session = Depends(get_db)
                 password_hash=hash_password(body.password))
     db.add(user)
     db.commit()
-    _set_cookie(response, create_session(db, user))
+    _set_cookie(response, user, create_session(db, user))
     return {"user": user_out(user)}
 
 
 @router.post("/logout")
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
-    destroy_session(db, request.cookies.get(SESSION_COOKIE))
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    for name in requested_cookies(request):
+        destroy_session(db, request.cookies.get(name))
+        response.delete_cookie(name, path="/")
     return {"ok": True}
 
 
